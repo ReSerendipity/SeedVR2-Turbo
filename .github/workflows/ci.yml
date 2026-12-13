@@ -232,7 +232,7 @@ jobs:
   # （原步骤见 git 历史；迁移记录 docs/reports/mypy-ratchet-组织级门禁迁移_20260903.md 为维护者本地文件，未随仓库分发）
   typecheck:
     name: Typecheck (mypy ratchet)
-    uses: ReSerendipity/.github/.github/workflows/python-quality-baseline.yml@051227229483b9efe65f57a6a81ddcd10cf950fc # pinned 2026-10-22
+    uses: ReSerendipity/.github/.github/workflows/python-quality-baseline.yml@f7ff5ef8773d9abcf4d65e96d9ae1841336a7567 # pinned 2026-10-22
     with:
       package: app/integrated_app
       include_tests: false
