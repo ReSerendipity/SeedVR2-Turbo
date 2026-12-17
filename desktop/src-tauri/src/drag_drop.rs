@@ -5,8 +5,10 @@
 //!   由前端桥接脚本 `desktop-bridge.js` 消费并区分文件/文件夹：
 //!   单文件 → 调 [`read_dragged_file`] 读字节构造 File 填入上传区并自动开始；
 //!   多文件/文件夹 → 切批量模式并授权扫描目录（HTML5 drop 拿不到真实路径）。
-//! - Rust 侧职责：在 main.rs 的 `on_webview_event` 把拖入路径登记进 [`DraggedFiles`]
-//!   白名单，[`read_dragged_file`] 只允许读取白名单内的文件，
+//! - Rust 侧职责：在 main.rs 的 `on_window_event` 把拖入路径登记进 [`DraggedFiles`]
+//!   白名单（Tauri 2 主窗口的拖放事件由窗口层 `WindowEvent::DragDrop` 派发；
+//!   `on_webview_event` 分支保留作兜底。见 Issue #227），
+//!   [`read_dragged_file`] 只允许读取白名单内的文件，
 //!   防止 WebView 借该命令任意读取磁盘。
 //!
 //! 拖放事件 payload 与 Tauri 转发给前端的一致：`{ paths: string[], position }`。

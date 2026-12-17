@@ -6,6 +6,12 @@
 
 > 2026 Q3 及更早版本已分片到 [CHANGELOG-2026-Q3.md](CHANGELOG-2026-Q3.md)（C 轨，单片 ≤128 KiB）。
 
+## [Unreleased]
+
+### Fixed
+
+* **desktop**: 修复 Windows 桌面版拖放图片提示「该文件未经过拖放授权，拒绝读取」（#227）。Tauri 2 主窗口的拖放事件由窗口层 `WindowEvent::DragDrop` 派发，白名单登记原先只挂在 `on_webview_event`，导致 `read_dragged_file` 校验失败；现于 `on_window_event` 增补主窗口登记，保留原 `on_webview_event` 分支与白名单校验边界不变。感谢 @M-POTO 定位与验证。
+
 ## [2.0.3] - 2026-11-29
 
 ### Fixed

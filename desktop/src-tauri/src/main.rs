@@ -582,12 +582,20 @@ fn main() {
                         // Toast/托盘激活回前台时恢复任务栏可见
                         let _ = win.set_skip_taskbar(false);
                     }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        // Tauri 2 主窗口拖放由窗口层派发（WindowEvent::DragDrop），
+                        // 在此登记文件白名单（read_dragged_file 权限边界，Issue #227）
+                        if win.label() == window::MAIN_LABEL {
+                            app.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
+                        }
+                    }
                     _ => {}
                 }
             }
         })
         .on_webview_event(|webview, event| {
-            // 拖放进入应用时登记文件白名单（read_dragged_file 权限边界）
+            // 保留 WebView 层派发兜底（与 on_window_event 的 WindowEvent::DragDrop 重复登记
+            // 对 HashSet 无副作用）；Tauri 2.11 主窗口实际走窗口层，见 Issue #227
             if let WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 webview.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
             }
