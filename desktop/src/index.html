@@ -17,29 +17,6 @@
       overflow: hidden;
       user-select: none;
     }
-    /* 顶栏：可拖拽标题栏 + 窗口控制（与主界面风格一致） */
-    .winbar {
-      height: 38px; flex: 0 0 38px;
-      display: flex; align-items: center;
-      padding: 0 6px 0 14px;
-      -webkit-app-region: drag;
-      app-region: drag;
-    }
-    .winbar-brand {
-      font-size: 12px; letter-spacing: 1.5px;
-      color: rgba(44,36,32,0.42);
-      font-weight: 600;
-    }
-    .win-controls { margin-left: auto; display: flex; gap: 2px; -webkit-app-region: no-drag; app-region: no-drag; }
-    .win-btn {
-      width: 36px; height: 30px;
-      display: inline-flex; align-items: center; justify-content: center;
-      border: none; background: transparent; color: rgba(44,36,32,0.70);
-      border-radius: 6px; cursor: pointer; font-size: 14px;
-      transition: background .15s ease, color .15s ease;
-    }
-    .win-btn:hover { background: #e8dfd2; color: #2c2420; }
-    .win-btn-close:hover { background: #c96b5e; color: #fff; }
     /* 主内容区 */
     .main {
       flex: 1; display: flex; flex-direction: column;
@@ -105,67 +82,45 @@
     <div class="spinner" id="spinner"></div>
     <div class="status" id="status">正在启动 Python 运行时...</div>
     <div class="error hidden" id="error"></div>
-    <button class="btn hidden" id="retryBtn" onclick="window.__TAURI__ && window.__TAURI__.invoke('retry_start')">重试</button>
+    <button class="btn hidden" id="retryBtn">重试</button>
   </div>
 
   <script>
-    // 窗口控制（桌面壳无边框窗口；浏览器环境自动跳过）
+    // 启动状态：先订阅实时事件，再拉取缓存快照补齐页面脚本注册前的状态
     (function () {
-      var I = window.__TAURI_INTERNALS__;
       var T = window.__TAURI__;
-      var ctl = document.getElementById('winControls');
-      if ((!I && !T) || !ctl) return;
-      function invoke(cmd) {
-        try {
-          if (T && T.core && T.core.invoke) return T.core.invoke(cmd);
-          if (I && I.invoke) return I.invoke(cmd);
-        } catch (e) {}
-      }
-      document.getElementById('winMinimize').addEventListener('click', function () { invoke('window_minimize'); });
-      var maxBtn = document.getElementById('winMaximize');
-      function syncMax() {
-        var r = invoke('window_is_maximized');
-        if (r && r.then) r.then(function (m) {
-          if (!maxBtn) return;
-          maxBtn.innerHTML = m ? '&#x29C9;' : '&#x25A1;';
-          maxBtn.title = m ? '向下还原' : '最大化';
-        }).catch(function () {});
-      }
-      function toggleMax() { invoke('window_maximize_toggle'); setTimeout(syncMax, 160); }
-      if (maxBtn) maxBtn.addEventListener('click', toggleMax);
-      document.getElementById('winClose').addEventListener('click', function () {
-        // 与系统 X 同语义：由 Rust 按 close_to_tray 配置决定隐藏托盘或退出
-        var r = invoke('window_request_close');
-        if (!r || !r.catch) invoke('window_close');
-        else r.catch(function () { invoke('window_close'); });
-      });
-      var winbar = document.querySelector('.winbar');
-      if (winbar) {
-        winbar.addEventListener('dblclick', function (e) {
-          if (e.target === winbar || e.target.classList.contains('winbar-brand')) toggleMax();
-        });
-        winbar.addEventListener('pointerdown', function (e) {
-          if (e.button !== 0) return;
-          if (e.target !== winbar && !e.target.classList.contains('winbar-brand')) return;
-          invoke('window_start_dragging');
-        });
-      }
-      syncMax();
-    })();
-    // 监听来自 Rust 壳的启动状态
-    if (window.__TAURI__) {
-      window.__TAURI__.event.listen('startup-status', function (event) {
-        var data = event.payload;
-        var statusEl = document.getElementById('status');
-        if (statusEl) statusEl.textContent = data.message || '';
+      var statusEl = document.getElementById('status');
+      var spinner = document.getElementById('spinner');
+      var errorEl = document.getElementById('error');
+      var retryBtn = document.getElementById('retryBtn');
+      if (!T || !T.core || !T.event || !statusEl) return;
+      var gotLiveEvent = false;
+      function render(data) {
+        if (!data) return;
+        statusEl.textContent = data.message || '';
         if (data.error) {
-          document.getElementById('spinner').classList.add('hidden');
-          document.getElementById('error').textContent = data.error;
-          document.getElementById('error').classList.remove('hidden');
-          document.getElementById('retryBtn').classList.remove('hidden');
+          spinner.classList.add('hidden');
+          errorEl.textContent = data.error;
+          errorEl.classList.remove('hidden');
+          retryBtn.classList.remove('hidden');
+        } else {
+          spinner.classList.remove('hidden');
+          errorEl.classList.add('hidden');
+          retryBtn.classList.add('hidden');
         }
+      }
+      T.event.listen('startup-status', function (event) {
+        gotLiveEvent = true;
+        render(event.payload);
+      }).catch(function () {}).then(function () {
+        return T.core.invoke('get_startup_status');
+      }).then(function (data) {
+        if (!gotLiveEvent) render(data);
+      }).catch(function () {});
+      retryBtn.addEventListener('click', function () {
+        T.core.invoke('retry_start').catch(function () {});
       });
-    }
+    })();
   </script>
 </body>
 </html>

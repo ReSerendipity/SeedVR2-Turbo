@@ -288,6 +288,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Arc::new(updater::UpdateState::new()));
     app.manage(tray::TrayState::default());
     app.manage(drag_drop::DraggedFiles::default());
+    app.manage(python_process::StartupStatusCache::default());
 
     // 更新器进程控制器
     {
@@ -525,6 +526,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             retry_start,
+            python_process::get_startup_status,
             restart_service,
             trigger_check_update,
             open_update_dialog,
