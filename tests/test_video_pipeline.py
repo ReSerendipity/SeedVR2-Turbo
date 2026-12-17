@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 import pytest
 
-from app.integrated_app.engines._memory_utils import MemoryGuardConfig
+from app.integrated_app.engines._memory_utils import MemoryGuardConfig, build_dit_load_signature
 from app.integrated_app.engines._video_pipeline import _VideoPipelineMixin
 from app.integrated_app.video_processor import VideoInfo
 
@@ -95,6 +95,16 @@ class MockVideoEngine(_VideoPipelineMixin):
         return self.vae
 
     def _load_dit_model(self, **kwargs):
+        # 与真实加载器一致：加载成功后记录参数签名，避免分段循环误判参数变化而反复重载
+        self._dit_load_signature = build_dit_load_signature(
+            checkpoint_path=kwargs.get("checkpoint_path", self._dit_checkpoint_path),
+            precision=kwargs.get("precision", self._dit_precision),
+            blocks_to_swap=kwargs.get("blocks_to_swap", 0),
+            swap_io_components=kwargs.get("swap_io_components", False),
+            offload_device=kwargs.get("offload_device", "cpu"),
+            attention_mode=kwargs.get("attention_mode", "sdpa"),
+            torch_compile_args=kwargs.get("torch_compile_args"),
+        )
         self.dit = SimpleNamespace()
         return self.dit
 

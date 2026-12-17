@@ -71,8 +71,8 @@ grep -rn --include='*.py' -iE 'C:\\Users|/home/|/Users/' .
 
 ## 5. 禁区与门禁口径（公开子集）
 
-> **为什么有这一节**：本仓库的完整 AI 协作协议 `AGENTS.md` 及其子文档 `docs/agents/`、贡献指南
-> `CONTRIBUTING.md`、修复交接日志 `FIX_LOG.md`、本地预检脚本 `precheck.ps1` 按「干净交付」决策
+> **为什么有这一节**：本仓库的完整 AI 协作协议 `AGENTS.md` 及其子文档 `docs/agents/`、
+> 修复交接日志 `FIX_LOG.md`、本地预检脚本 `precheck.ps1` 按「干净交付」决策
 > 只保留在维护者本机，**未随仓库分发**（见 `.gitignore`）。`docs/project/` 自 2026-10-20
 > （`47a918e` 解除 docs/ 忽略）起部分文件已随仓库分发（ARCHITECTURE / CONSTRAINTS /
 > FIRST_TIME_USER_GUIDE / MODULE_MAP / PROJECT_CONTEXT / model_algorithm_analysis），
