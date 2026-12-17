@@ -6,6 +6,14 @@
 
 > 2026 Q3 及更早版本已分片到 [CHANGELOG-2026-Q3.md](CHANGELOG-2026-Q3.md)（C 轨，单片 ≤128 KiB）。
 
+## [Unreleased]
+
+### Fixed
+
+* **desktop**: 修复 Windows 桌面版拖放图片提示「该文件未经过拖放授权，拒绝读取」（#227）。Tauri 2 主窗口的拖放事件由窗口层 `WindowEvent::DragDrop` 派发，白名单登记原先只挂在 `on_webview_event`，导致 `read_dragged_file` 校验失败；现于 `on_window_event` 增补主窗口登记，保留原 `on_webview_event` 分支与白名单校验边界不变。感谢 @M-POTO 定位与验证。
+* **desktop**: 修复启动页「重试」按钮用 Tauri v1 写法 `window.__TAURI__.invoke` 导致启动失败后无法重试的问题（改为 Tauri 2 的 `core.invoke`），并清理已随原生标题栏移除的无效窗口控制脚本。
+* **desktop**: 启动状态新增缓存与 `get_startup_status` 命令，启动页加载后先拉取快照再接收事件，避免 `python.exe` 缺失等快速失败时 `startup-status` 事件早于页面脚本注册而丢失。
+
 ## [2.0.3] - 2026-11-29
 
 ### Fixed
