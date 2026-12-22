@@ -684,5 +684,10 @@
     "preparing": "准备中…",
     "catalog_missing": "安装包缺少下载清单 downloads_catalog.json：请点「刷新」重试；仍失败请用完整安装包覆盖安装（增量包可能不含该文件）。",
     "error": "出错"
+  },
+  "license": {
+    "updated": "许可已更新。",
+    "view": "查看许可",
+    "accept": "接受"
   }
 }

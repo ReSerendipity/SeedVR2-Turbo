@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-06T00:09:13.979599",
+  "generated_at": "2026-12-22T09:39:37.381771",
   "generator": "scripts/generate_integrity_manifest.py",
   "description": "核心安全模块 SHA256 完整性清单，用于启动时自检",
   "files": {
-    "app_server.py": "94c162dafa04523dd42e867092389ebf0879777f372af0bc0dc167c5149aae33",
+    "app_server.py": "9dba7008d24a1dddb339b086baded727e6ed7334927e764b0150bfc924c4a1be",
     "config.py": "d7dfa5c5da1c9a853d05704e768e30a66eef9609c2550cdd04f62c27330eb0bb",
     "model_manager.py": "c5b6e1575a02c94d57741fb85c5214743ed8babcce03e94b9924b99941e5090e",
     "security/path_guard.py": "c28d7118a71d9c69284e46139386baa1d0e6b29563cbae6dfb89a08a55e637a5",

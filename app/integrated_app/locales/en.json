@@ -684,5 +684,10 @@
     "preparing": "Preparing…",
     "catalog_missing": "The download catalog downloads_catalog.json is missing. Click Refresh to retry; if it still fails, reinstall with the full package (incremental packages may omit this file).",
     "error": "Error"
+  },
+  "license": {
+    "updated": "License updated.",
+    "view": "View license",
+    "accept": "Accept"
   }
 }

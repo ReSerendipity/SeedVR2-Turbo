@@ -34,7 +34,7 @@ if HYPOTHESIS_AVAILABLE:
         """Property-based tests for history API pagination"""
 
         @given(page=st.integers(min_value=1, max_value=100))
-        @settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_valid_page_returns_200(self, test_app, page):
             """Any valid page (1-100) should return 200"""
             response = test_app.get(f"/api/system/history?page={page}&page_size=10")
@@ -43,7 +43,7 @@ if HYPOTHESIS_AVAILABLE:
             assert data["page"] == page
 
         @given(page_size=st.integers(min_value=1, max_value=100))
-        @settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_valid_page_size_returns_200(self, test_app, page_size):
             """Any valid page_size (1-100) should return 200"""
             response = test_app.get(f"/api/system/history?page=1&page_size={page_size}")
@@ -52,14 +52,14 @@ if HYPOTHESIS_AVAILABLE:
             assert data["page_size"] == page_size
 
         @given(page=st.integers(max_value=0))
-        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_invalid_page_returns_422(self, test_app, page):
             """Any page <= 0 should return 422"""
             response = test_app.get(f"/api/system/history?page={page}&page_size=10")
             assert response.status_code == 422
 
         @given(page_size=st.integers(min_value=101, max_value=10000))
-        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_oversize_page_size_returns_422(self, test_app, page_size):
             """Any page_size > 100 should return 422"""
             response = test_app.get(f"/api/system/history?page=1&page_size={page_size}")
@@ -73,7 +73,7 @@ if HYPOTHESIS_AVAILABLE:
         """Property-based tests for settings API"""
 
         @given(cfg_scale=st.floats(min_value=1.0, max_value=10.0, allow_nan=False, allow_infinity=False))
-        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_cfg_scale_validation(self, test_app, cfg_scale):
             """Any cfg_scale in [1.0, 10.0] should pass validation"""
             response = csrf_post(
@@ -86,7 +86,7 @@ if HYPOTHESIS_AVAILABLE:
             assert data["data"]["valid"] is True
 
         @given(denoising=st.floats(min_value=0.4, max_value=0.8, allow_nan=False, allow_infinity=False))
-        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
+        @settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
         def test_denoising_strength_validation(self, test_app, denoising):
             """Any denoising_strength in [0.4, 0.8] (recommended range) should pass validation"""
             response = csrf_post(

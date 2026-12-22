@@ -684,5 +684,10 @@
     "preparing": "Préparation…",
     "catalog_missing": "Le catalogue downloads_catalog.json est absent. Cliquez sur Actualiser pour réessayer ; si l'erreur persiste, réinstallez avec le paquet complet (les paquets incrémentaux peuvent l'omettre).",
     "error": "Erreur"
+  },
+  "license": {
+    "updated": "Licence mise à jour.",
+    "view": "Voir la licence",
+    "accept": "Accepter"
   }
 }

@@ -47,7 +47,13 @@ from app.integrated_app.i18n import I18n  # noqa: E402
 from app.integrated_app.lifecycle_app import (  # noqa: E402
     lifespan,
 )
-from app.integrated_app.logging_setup import setup_logging  # noqa: E402
+from app.integrated_app.logging_setup import (  # noqa: E402, F401
+    JSONLogFormatter,
+    setup_logging,
+)
+
+# JSONLogFormatter 在此 re-export：既有测试从 app_server 导入（SVR-03 拆分保留的兼容路径）。
+_ = JSONLogFormatter
 from app.integrated_app.middleware.csrf import CSRFMiddleware  # noqa: E402
 from app.integrated_app.middleware.request_id import RequestIDLogFilter, RequestIDMiddleware  # noqa: E402
 from app.integrated_app.middleware.security_headers import SecurityHeadersMiddleware  # noqa: E402

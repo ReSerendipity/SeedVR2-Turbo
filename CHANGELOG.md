@@ -6,6 +6,13 @@
 
 > 2026 Q3 及更早版本已分片到 [CHANGELOG-2026-Q3.md](CHANGELOG-2026-Q3.md)（C 轨，单片 ≤128 KiB）。
 
+## [2.0.4] - 2026-12-17
+
+### Fixed
+
+* **desktop**: 修复 Windows 桌面版拖放图片提示「该文件未经过拖放授权，拒绝读取」（#227）。在窗口层 `WindowEvent::DragDrop` 增补主窗口拖入路径白名单登记，保留原 `on_webview_event` 分支与白名单校验边界不变。
+* **desktop**: 修复启动页「重试」按钮（Tauri 2 `core.invoke`），并新增启动状态缓存 `get_startup_status`，避免快速失败时事件早于页面注册丢失。
+
 ## [2.0.3] - 2026-11-29
 
 ### Fixed

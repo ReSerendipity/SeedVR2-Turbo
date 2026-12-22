@@ -1,6 +1,6 @@
 {
   "name": "seedvr2-desktop",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "description": "SeedVR2 桌面应用壳",
   "scripts": {
