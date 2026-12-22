@@ -65,30 +65,20 @@ def _load_dotenv() -> None:
         logger.warning(f".env 文件加载失败: {e}")
 
 
-def load_config(config_path: str | None = None) -> dict:
-    """加载配置文件并返回原始字典格式（向后兼容接口）。
+def load_config(config_path: str | None = None, *, strict: bool = True) -> dict:
+    """加载配置并返回字典；``strict=True`` 时非法配置在启动前直接报错。
 
-    内部调用 load_validated_config 进行 Pydantic 验证，确保配置值的
-    类型和范围正确，并自动过滤未知字段。验证失败时回退到原始 YAML 加载，
-    保证应用不会因配置文件格式问题而无法启动。
-
-    Args:
-        config_path: 配置文件路径，为 None 时默认使用项目根目录的 config.yaml。
-
-    Returns:
-        dict: 配置字典，键为配置节名称（如 'server'、'model'），值为对应配置字典。
-              配置文件不存在时返回空字典 {}。
-
-    Note:
-        - 优先返回验证后的配置（model_dump 序列化）
-        - 验证失败时静默回退到原始 yaml.safe_load
-        - 此接口保持向后兼容，新代码建议使用 get_app_config() 获取类型安全的 AppConfig 实例
+    SVR-10：以前验证失败会静默回退到原始 YAML，导致非法端口/阈值带病启动。
+    现在默认抛出 Pydantic ``ValidationError``；只有显式 ``strict=False``
+    才保留旧的回退行为（供诊断工具读取原始文件）。
     """
     _load_dotenv()
     try:
         validated = load_validated_config(config_path)
         return validated.model_dump()
     except Exception:
+        if strict:
+            raise
         if config_path is None:
             project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             config_path = os.path.join(project_root, "config.yaml")

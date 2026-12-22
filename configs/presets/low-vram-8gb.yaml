@@ -1,0 +1,19 @@
+# SVR-10 预设：低显存（8GB 级）
+# 用法：python scripts/config_tool.py --preset low-vram-8gb --write config.local.yaml
+model:
+  default_size: 3b
+  default_precision: fp16
+  auto_load: true
+gpu:
+  vram_tile_tiers:
+    - min_available_gb: 8
+      tile_size: 512
+      tile_overlap: 128
+    - min_available_gb: 0
+      tile_size: 256
+      tile_overlap: 64
+inference:
+  batch_size: 1
+runtime:
+  task:
+    queue_maxsize: 16

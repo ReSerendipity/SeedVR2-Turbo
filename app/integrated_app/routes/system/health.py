@@ -62,7 +62,7 @@ async def shutdown_server(request: Request) -> JSONResponse:
     if client_host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(status_code=403, detail="仅允许本机调用")
 
-    from app.integrated_app.app_server import shutdown_components
+    from app.integrated_app.lifecycle_shutdown import shutdown_components
 
     async def _do_shutdown() -> None:
         await asyncio.sleep(0.2)  # 让响应先发出再开始关闭

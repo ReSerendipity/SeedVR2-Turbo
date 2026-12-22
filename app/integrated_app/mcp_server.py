@@ -35,6 +35,8 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -63,12 +65,14 @@ class MCPTool:
         description: 工具描述（供 LLM 理解用途）。
         input_schema: JSON Schema 定义输入参数。
         handler: 异步处理函数。
+        risk: 风险级别：read（只读）/ write（会创建或修改产物）。
     """
 
     name: str
     description: str
     input_schema: dict[str, Any]
     handler: Any
+    risk: str = "read"
 
 
 @dataclass
@@ -137,6 +141,7 @@ class MCPServer:
         self._register_default_tools()
         self._enabled_tools, self._max_calls_per_minute = self._load_mcp_policy()
         self._call_times: deque[float] = deque()
+        self._audit_path = self._load_audit_path()
 
     def _register_default_tools(self) -> None:
         """注册默认的 SeedVR2 相关工具。"""
@@ -187,6 +192,7 @@ class MCPServer:
                     "required": ["media_path"],
                 },
                 handler=self._handle_restore,
+                risk="write",
             )
         )
 
@@ -222,6 +228,29 @@ class MCPServer:
                     },
                 },
                 handler=self._handle_history,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="audit",
+                description="查询 MCP 工具调用审计日志；可按 job_id/task_id 过滤，最多返回 200 条。",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "job_id": {
+                            "type": "string",
+                            "description": "任务 ID（restore 结果或历史任务 ID）；缺省返回最近调用",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "返回条数上限，默认 50，最大 200",
+                            "default": 50,
+                        },
+                    },
+                },
+                handler=self._handle_audit,
+                risk="read",
             )
         )
 
@@ -266,6 +295,92 @@ class MCPServer:
             return True
         window.append(now)
         return False
+
+    def _load_audit_path(self) -> Path:
+        """审计日志路径：配置相对路径按项目根目录解析。"""
+        raw = "data/mcp_audit.jsonl"
+        try:
+            from app.integrated_app.config import get_app_config
+
+            security = get_app_config().runtime.security
+            raw = str(getattr(security, "mcp_audit_log", raw) or raw)
+        except Exception as exc:  # noqa: BLE001 - 审计配置不可用不阻断 MCP
+            logger.warning(f"[MCP] 读取审计日志路径失败，回退默认: {exc}")
+        path = Path(raw)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[2] / path
+        return path
+
+    def _audit(
+        self,
+        *,
+        tool_name: str,
+        risk: str,
+        request_id: Any,
+        arguments: Any,
+        status: str,
+        job_id: str | None = None,
+        call_id: str | None = None,
+        error: str | None = None,
+        duration_ms: int = 0,
+    ) -> None:
+        """追加一条 JSONL 审计记录；只记参数键名，不落完整路径/文本。"""
+        record = {
+            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+            "tool": tool_name,
+            "risk": risk,
+            "request_id": None if request_id is None else str(request_id),
+            "status": status,
+            "job_id": job_id or None,
+            "call_id": call_id or None,
+            "argument_keys": sorted(arguments) if isinstance(arguments, dict) else [],
+            "duration_ms": max(0, int(duration_ms)),
+        }
+        if error:
+            record["error"] = error[:500]
+        try:
+            self._audit_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._audit_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            logger.warning(f"[MCP] 审计日志写入失败: {exc}")
+
+    def _read_audit(self, job_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """读取审计日志，按 job_id 过滤，返回最近 limit 条（新→旧）。"""
+        if not self._audit_path.is_file():
+            return []
+        records: list[dict[str, Any]] = []
+        try:
+            with open(self._audit_path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if job_id and str(job_id) not in (
+                        str(item.get("job_id") or ""),
+                        str(item.get("call_id") or ""),
+                    ):
+                        continue
+                    records.append(item)
+        except OSError as exc:
+            logger.warning(f"[MCP] 审计日志读取失败: {exc}")
+            return []
+        return list(reversed(records[-limit:]))
+
+    async def _handle_audit(self, job_id: str | None = None, limit: int = 50, **kwargs: Any) -> dict[str, Any]:
+        """审计查询工具：按 job 过滤，最多 200 条。"""
+        limit = max(1, min(int(limit), 200))
+        records = self._read_audit(job_id=job_id, limit=limit)
+        return {
+            "records": records,
+            "count": len(records),
+            "job_id": job_id or None,
+            "audit_log": str(self._audit_path),
+        }
 
     def register_tool(self, tool: MCPTool) -> None:
         """注册一个 MCP 工具。
@@ -352,6 +467,13 @@ class MCPServer:
                     "name": tool.name,
                     "description": tool.description,
                     "inputSchema": tool.input_schema,
+                    "riskLevel": tool.risk,
+                    "annotations": {
+                        "readOnlyHint": tool.risk == "read",
+                        "destructiveHint": tool.risk == "write",
+                        "idempotentHint": False,
+                        "openWorldHint": False,
+                    },
                 }
             )
 
@@ -373,6 +495,14 @@ class MCPServer:
         arguments = request.params.get("arguments", {})
 
         if tool_name not in self._tools:
+            self._audit(
+                tool_name=str(tool_name or ""),
+                risk="unknown",
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="unknown_tool",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -383,6 +513,14 @@ class MCPServer:
 
         # 权限登记（评估 P1#1）：不在 runtime.security.mcp_enabled_tools 白名单内的工具拒绝调用
         if tool_name not in self._enabled_tools:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=self._tools[tool_name].risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="tool_disabled",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -393,6 +531,14 @@ class MCPServer:
 
         # 调用预算（评估 P1#1）：滑动 60s 窗口限频，超出 runtime.security.mcp_max_calls_per_minute 拒绝
         if self._budget_exceeded():
+            self._audit(
+                tool_name=str(tool_name),
+                risk=self._tools[tool_name].risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="budget_exceeded",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -404,9 +550,30 @@ class MCPServer:
                 },
             )
 
+        if not isinstance(arguments, dict):
+            arguments = {}
         tool = self._tools[tool_name]
+        call_id = f"mcp-{time.time_ns():x}"
+        started = time.perf_counter()
         try:
             result = await tool.handler(**arguments)
+            job_id = None
+            if isinstance(result, dict):
+                job_id = result.get("job_id") or result.get("task_id")
+            if not job_id:
+                job_id = arguments.get("job_id") or arguments.get("task_id")
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="ok",
+                job_id=str(job_id) if job_id else call_id,
+                call_id=call_id,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+            if isinstance(result, dict):
+                result = {**result, "_mcp_call_id": call_id}
             return MCPResponse(
                 id=request.id,
                 result={
@@ -419,6 +586,17 @@ class MCPServer:
                 },
             )
         except TypeError as e:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="error",
+                job_id=call_id,
+                call_id=call_id,
+                error=f"invalid_arguments: {e}",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -427,6 +605,17 @@ class MCPServer:
                 },
             )
         except Exception as e:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="error",
+                job_id=call_id,
+                call_id=call_id,
+                error=f"{type(e).__name__}: {e}",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -452,6 +641,7 @@ class MCPServer:
                 {
                     "name": tool.name,
                     "description": tool.description,
+                    "riskLevel": tool.risk,
                 }
                 for tool in self._tools.values()
                 if tool.name in self._enabled_tools

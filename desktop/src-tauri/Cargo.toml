@@ -1,6 +1,6 @@
 [package]
 name = "seedvr2-desktop"
-version = "1.0.2"
+version = "2.0.3"
 description = "SeedVR2 桌面应用壳"
 authors = ["SeedVR2"]
 edition = "2021"
@@ -10,6 +10,7 @@ rust-version = "1.70"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+family-core = { path = "../vendor/family-core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"

@@ -453,3 +453,17 @@ Follow the [org-level contributing guide](https://github.com/ReSerendipity/.gith
 ### License
 
 Released under the [Apache License 2.0](LICENSE). Copyright 2024-2026 ReSerendipity.
+
+## 发布与更新（FAM-07/08/09）
+
+- FAM-07：Release 必须提供 `SeedVR2-Setup-v<ver>.exe`、对应的 `.sha256` 与 `.sha256.sig`（SSH Ed25519，`family-release-2026` / `family-release`）。更新器先验证 `.sha256` 签名，再使用其中的 hash 校验安装包；自定义扁平源必须提供 `sha256_sig_url`。缺签名拒绝更新。
+- FAM-08：`family_update.ps1` 助手备份 `app/`、等待安装结果、轮询 `http://127.0.0.1:{port}/api/system/health`，失败回滚并重启旧版本；NSIS 失败分支写入结果文件。
+- FAM-09：内置 `family_licensing.py`，提供 `/license` 与 `/api/license/*`；EULA 接受记录持久化到应用数据目录。
+
+## 占位能力（未实现，勿按已完成宣传）
+
+以下能力当前只有接口或降级路径，README 其他段落不应把它们描述为已可用：
+
+- **GPU 驱动版本探测**：`gpu_backend.py` 的 `driver_version` 暂未实现，硬件页不显示驱动版本。
+- **RIFE 文件级插帧**：`video_processor.py` 仅提供张量接口；按文件路径的插帧流水线尚未接入真实 RIFE 模型，调用会走原视频直出并记录 debug 日志。
+- **其他占位开关**：若后续新增占位能力，必须在本节登记后再合并。

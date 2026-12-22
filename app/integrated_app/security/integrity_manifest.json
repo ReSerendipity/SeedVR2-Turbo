@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-01T00:16:59.271559",
+  "generated_at": "2026-12-06T00:09:13.979599",
   "generator": "scripts/generate_integrity_manifest.py",
   "description": "核心安全模块 SHA256 完整性清单，用于启动时自检",
   "files": {
-    "app_server.py": "0edb66d37681ef2276d7c5b59925e759aae91625de7f1220416523440d8e9588",
-    "config.py": "fd512ba10591647419c0d3f7a4e681abe352538efec1bb4b0ef75cdf0bca08e7",
+    "app_server.py": "94c162dafa04523dd42e867092389ebf0879777f372af0bc0dc167c5149aae33",
+    "config.py": "d7dfa5c5da1c9a853d05704e768e30a66eef9609c2550cdd04f62c27330eb0bb",
     "model_manager.py": "c5b6e1575a02c94d57741fb85c5214743ed8babcce03e94b9924b99941e5090e",
     "security/path_guard.py": "c28d7118a71d9c69284e46139386baa1d0e6b29563cbae6dfb89a08a55e637a5",
     "security/integrity_check.py": "bc9e5d6ea29809d6a176cfc244214d3a84264ba333ac989fa817f8e3cab22aa6",
@@ -13,6 +13,6 @@
     "middleware/csrf.py": "404ec306efaaaa702ad7a350fad574137d7b4819308e61ed71ccf80d75507c75",
     "middleware/basic_auth.py": "a23f5f8952ab6bd9d7273a42b17fc8c0bf0d976215c76f65d0425f8ed57d3400",
     "middleware/rate_limit.py": "bb1fe2ce780e097fb9bc48b2c76c232f9bf6be9d5991c0b6969dcc84dbb672db",
-    "engines/seedvr2_engine.py": "bddc2970c167107f9491f0817edd26d39b2eadce4981fae6b522313442081e36"
+    "engines/seedvr2_engine.py": "e2f653753569f71216467e302589894fa7f34e0cd276f046873d436a609b6524"
   }
 }

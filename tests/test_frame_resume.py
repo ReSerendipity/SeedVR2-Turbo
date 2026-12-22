@@ -158,14 +158,17 @@ class TestWiringSentinels:
     def test_single_task_retry_sets_resume_flag(self):
         from app.integrated_app.services import restore_service
 
-        source = Path(restore_service.__file__).read_text(encoding="utf-8")
+        source = "".join(
+            (Path(restore_service.__file__).parent / name).read_text(encoding="utf-8")
+            for name in ("restore_service.py", "restore_tasks.py")
+        )
         assert 'resume_frames_flag["flag"] = True' in source, "单文件重试 _on_retry 必须打开续跑标志"
         assert 'resume_frames=resume_frames_flag["flag"]' in source
 
     def test_batch_retry_passes_resume_frames(self):
         from app.integrated_app.services import restore_service
 
-        source = Path(restore_service.__file__).read_text(encoding="utf-8")
+        source = (Path(restore_service.__file__).parent / "restore_batch.py").read_text(encoding="utf-8")
         assert '"resume_frames": (max_retries > 0)' in source, "批量首次尝试就必须按重试配置注入续跑标志"
 
     def test_engine_metadata_records_resumed_segments(self):

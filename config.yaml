@@ -257,7 +257,9 @@ runtime:
     - restore
     - status
     - history
+    - audit
     mcp_max_calls_per_minute: 30
+    mcp_audit_log: data/mcp_audit.jsonl
   sse:
     heartbeat_interval_seconds: 30
     max_duration_seconds: 300
