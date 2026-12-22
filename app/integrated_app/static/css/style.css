@@ -10313,3 +10313,14 @@ a,
     font-size: 12.5px;
     font-family: var(--sv-font-mono);
 }
+
+/* 许可更新横幅（SVR 许可体系）：显示/隐藏统一走 .sv-hidden / .sv-vis-* 状态机，
+   本段只负责静态外观，不声明 display（迁移自原模板内联 style）。 */
+.license-banner {
+  padding: 10px 16px;
+  background: #3a2a12;
+  color: #ffd48a;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+.license-banner-link { color: #ffe3b0; }
+.license-banner-accept { margin-left: 12px; }

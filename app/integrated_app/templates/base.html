@@ -65,10 +65,10 @@
 </head>
 <body>
 
-    <div id="licenseBanner" style="display:none;padding:10px 16px;background:#3a2a12;color:#ffd48a;font:13px/1.5 system-ui,sans-serif">
-      <strong>许可已更新。</strong><span id="licenseText"></span>
-      <a href="/license" target="_blank" style="color:#ffe3b0">查看许可</a>
-      <button id="licenseAccept" type="button" style="margin-left:12px">接受</button>
+    <div id="licenseBanner" class="sv-hidden license-banner">
+      <strong>{{ t('license.updated') }}</strong><span id="licenseText"></span>
+      <a href="/license" target="_blank" class="license-banner-link">{{ t('license.view') }}</a>
+      <button id="licenseAccept" type="button" class="license-banner-accept">{{ t('license.accept') }}</button>
     </div>
 
     <!-- 全局 HTMX 加载指示器-->
@@ -283,10 +283,15 @@
         if (!s.available || !s.needs_acceptance) return;
         document.getElementById('licenseText').textContent =
           ` 许可版本 ${s.product.license_version} / EULA ${s.product.eula_version} 需要重新确认。`;
-        document.getElementById('licenseBanner').style.display = 'block';
+        const licenseBanner = document.getElementById('licenseBanner');
+        licenseBanner.classList.remove('sv-hidden');
+        licenseBanner.classList.add('sv-vis-block');
         document.getElementById('licenseAccept').onclick = async () => {
           const a = await fetch('/api/license/accept', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-          if (a.ok) document.getElementById('licenseBanner').style.display = 'none';
+          if (a.ok) {
+            licenseBanner.classList.remove('sv-vis-block');
+            licenseBanner.classList.add('sv-hidden');
+          }
         };
       } catch (e) { /* 许可接口不可用时不阻断主流程 */ }
     })();

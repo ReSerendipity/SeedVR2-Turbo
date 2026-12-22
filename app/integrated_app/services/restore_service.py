@@ -14,6 +14,14 @@
 from __future__ import annotations
 
 import logging
+import shutil
+
+from app.integrated_app.bad_case_retry import retry_with_bad_case_detection
+from app.integrated_app.gpu_utils import estimate_vram_requirements, get_gpu_memory_info, recommend_params
+from app.integrated_app.metrics import compute_output_mean_luma, metrics_collector
+from app.integrated_app.model_registry import model_registry
+from app.integrated_app.optimization.gpu.vram_leak_detector import vram_leak_detector
+from app.integrated_app.services.task_state import task_state_store
 
 from .restore_batch import process_batch_background
 from .restore_degradation import (
@@ -24,7 +32,12 @@ from .restore_degradation import (
     merge_provenance_into_parameters,
 )
 from .restore_preflight import (
+    _checkpoint_output_exists,
+    _list_owned_precisions,
+    _load_app_config_dict,
+    _max_degraded_fit,
     _probe_media_geometry,
+    _resolve_effective_precision,
     build_retry_config,
     create_batch_item,
     create_db_progress_persister,
@@ -45,6 +58,7 @@ __all__ = [
     "oom_breaker_remaining",
     "quality_breaker_remaining",
     "is_ram_exhaustion",
+    "_checkpoint_output_exists",
     "_probe_media_geometry",
     "vram_preflight_gate",
     "ensure_disk_space",
@@ -62,6 +76,21 @@ __all__ = [
     "merge_provenance_into_parameters",
     "apply_ffmpeg_lineage",
     "process_batch_background",
+    # SVR-03 门面兼容：外部测试/插件 monkeypatch 这些符号（见文件末尾兼容层）。
+    "get_gpu_memory_info",
+    "_load_app_config_dict",
+    "compute_output_mean_luma",
+    "estimate_vram_requirements",
+    "task_state_store",
+    "retry_with_bad_case_detection",
+    "_max_degraded_fit",
+    "_list_owned_precisions",
+    "_resolve_effective_precision",
+    "recommend_params",
+    "shutil",
+    "model_registry",
+    "metrics_collector",
+    "vram_leak_detector",
 ]
 
 

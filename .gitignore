@@ -239,6 +239,8 @@ demo/docs/
 
 # AI 规范与内部工作文档（仅本地保留，不上传远程，2026-08-27）
 AGENTS.md
+# CONTRIBUTING.md 继承自 org 级 ReSerendipity/.github，仓库内副本仅本地保留
+CONTRIBUTING.md
 # docs/_devarchive/：一次性开发脚本归档（含历史 .py 探针/迁移脚本，非产品文档）。
 # 按 §12.1 docs/ 纯入库原则本应迁出，但其中 .py 有存量 lint/black 问题，
 # 迁出到 _archive/ 或 local/ 属后续迁移工作，本 PR 仅解除 docs/ 文档级忽略。
