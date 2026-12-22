@@ -138,6 +138,26 @@ def test_output_tensor_is_accepted(tmp_path):
     assert result is engine_result
 
 
+def test_specialized_engines_are_experimental_and_never_available():
+    from app.integrated_app.optimization.engine import specialized_engines as module
+
+    names = [
+        "FaceRestorationEngine",
+        "AnimeEngine",
+        "CPULightweightEngine",
+        "ColorizationEngine",
+        "CompressedVideoEngine",
+        "DiffBIREngine",
+        "VideoInpaintingEngine",
+    ]
+    for name in names:
+        engine = getattr(module, name)()
+        assert engine.is_available() is False, name
+        info = engine.get_info()
+        assert info["experimental"] is True, name
+        assert "未完成" in info["experimental_reason"], name
+
+
 @pytest.mark.parametrize(
     "suggestion",
     [

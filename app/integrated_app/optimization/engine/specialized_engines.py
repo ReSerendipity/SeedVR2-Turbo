@@ -44,6 +44,22 @@ from app.integrated_app.optimization.engine.engine_scheduler import (
 logger = logging.getLogger(__name__)
 
 
+def experimental_placeholder(cls):
+    """SVR-02：半成品引擎只做能力占位，绝不注册为可用。"""
+    cls.experimental = True
+    cls.is_available = lambda self: False  # noqa: ARG005
+    original_info = cls.get_info
+
+    def get_info(self):
+        info = original_info(self)
+        info["experimental"] = True
+        info["experimental_reason"] = "框架已接线，推理实现未完成；不参与实际调度"
+        return info
+
+    cls.get_info = get_info
+    return cls
+
+
 # ===========================================================================
 # 1. 人脸修复引擎 (CodeFormer P2)
 # ===========================================================================
@@ -80,6 +96,7 @@ class FaceRestorationConfig:
 
 
 @EngineRegistry.register("codeformer")
+@experimental_placeholder
 class FaceRestorationEngine(Upscaler):
     """人脸修复引擎 - CodeFormer 风格 VQ 码本 + Transformer 三阶段框架 (P2)
 
@@ -337,6 +354,7 @@ class AnimeEngineConfig:
 
 
 @EngineRegistry.register("real_cugan")
+@experimental_placeholder
 class AnimeEngine(Upscaler):
     """动漫专用引擎 - Real-CUGAN 风格级联 U-Net + SEBlock (P2)
 
@@ -583,6 +601,7 @@ class CPULightweightConfig:
 
 
 @EngineRegistry.register("anime4kcpp")
+@experimental_placeholder
 class CPULightweightEngine(Upscaler):
     """CPU 轻量级引擎 - Anime4KCPP 风格 ACNet 极轻量 CNN (P1)
 
@@ -827,6 +846,7 @@ class ColorizationConfig:
 
 
 @EngineRegistry.register("deoldify")
+@experimental_placeholder
 class ColorizationEngine(Upscaler):
     """上色引擎 - DeOldify 风格 NoGAN + YUV 空间处理 (P3)
 
@@ -1114,6 +1134,7 @@ class CompressedVideoConfig:
 
 
 @EngineRegistry.register("ftvsr")
+@experimental_placeholder
 class CompressedVideoEngine(Upscaler):
     """压缩视频专用引擎 - FTVSR 风格频域注意力 (P3)
 
@@ -1429,6 +1450,7 @@ class DiffBIRConfig:
 
 
 @EngineRegistry.register("diffbir")
+@experimental_placeholder
 class DiffBIREngine(Upscaler):
     """DiffBIR 图像修复引擎 - SwiNIR + ControlNet + 小波重建 (P1)
 
@@ -1702,6 +1724,7 @@ class VideoInpaintingConfig:
 
 
 @EngineRegistry.register("propainter")
+@experimental_placeholder
 class VideoInpaintingEngine(Upscaler):
     """视频修复引擎 - ProPainter 风格双向传播 + 稀疏时序 Transformer (P3)
 

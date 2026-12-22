@@ -238,6 +238,8 @@ class SeedVR2Engine(
         config (dict): 应用配置字典，包含 model、inference、postprocessing 等段
     """
 
+    name = "seedvr2"
+
     def __init__(self, config: dict):
         """初始化 SeedVR2 引擎实例
 
@@ -1340,5 +1342,58 @@ class SeedVR2Engine(
         )
 
     # ------------------------------------------------------------------
-    # 内部方法 - VAE 编解码
+    # Engine plugin contract (SVR-03)
     # ------------------------------------------------------------------
+
+    def validate(self, config: dict | None = None):
+        """静态校验引擎配置，不加载权重、不分配显存。"""
+        from app.integrated_app.engines.engine_contract import EngineValidation
+
+        cfg = config if isinstance(config, dict) else (getattr(self, "config", None) or {})
+        errors: list[str] = []
+        warnings: list[str] = []
+        models = (cfg.get("model") or {}).get("models") or {}
+        if not models:
+            errors.append("model.models is empty")
+        default_size = (cfg.get("model") or {}).get("default_model", "3b")
+        if models and default_size not in models:
+            warnings.append(f"default_model {default_size!r} not present in model.models")
+        precision = (cfg.get("model") or {}).get("default_precision", "fp16")
+        if precision not in ("fp16", "bf16", "fp32", "mxfp8"):
+            warnings.append(f"unknown precision {precision!r}")
+        return EngineValidation(
+            ok=not errors,
+            errors=tuple(errors),
+            warnings=tuple(warnings),
+            normalized={"default_model": default_size, "default_precision": precision},
+        )
+
+    async def load(self, model_size: str = "3b", device: str = "auto", precision: str | None = None) -> bool:
+        """契约别名：加载模型。"""
+        return await self.load_model(model_size=model_size, device=device, precision=precision)
+
+    async def unload(self) -> bool:
+        """契约别名：卸载模型并释放显存。"""
+        return await self.unload_model()
+
+    async def infer(self, task: str, **kwargs):
+        """按任务类型分派到现有推理管线。"""
+        task = (task or "").strip().lower()
+        if task in ("image", "img", "photo"):
+            return await self.infer_image(**kwargs)
+        if task in ("video", "vid"):
+            return await self.infer_video(**kwargs)
+        if task in ("batch", "images"):
+            return await self.infer_batch(**kwargs)
+        raise ValueError(f"unsupported task: {task!r}")
+
+    def capabilities(self) -> dict:
+        """声明能力，供路由/UI 发现；不做环境探测。"""
+        return {
+            "name": self.name,
+            "contract_version": "engine-plugin/1",
+            "tasks": ["image", "video", "batch"],
+            "devices": ["cuda"],
+            "precisions": ["fp16", "bf16", "mxfp8"],
+            "features": ["blockswap", "tiled_vae", "resume_frames", "batch"],
+        }

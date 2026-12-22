@@ -51,7 +51,7 @@
 |---|---|---|---|
 | Windows x64 单文件安装器 | 远端（`desktop-installer.yml`） | `SeedVR2-Setup-v<ver>.exe` + `SeedVR2-Setup-v<ver>.exe.sha256`；不可变（已发布资产不覆盖） | 随附 `.sha256`；NSIS 静默覆盖安装，`/RELAUNCH` 自动重启 |
 | Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8，可选） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
-| 容器镜像 `ghcr.io/ReSerendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
+| 容器镜像 `ghcr.io/reserendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
 
 - 容器镜像：推 `ghcr.io`，`packages: write`；镜像引用全小写；镜像内不含模型权重（`.dockerignore` 排除 `model/`），运行时挂载。
 - 镜像发布前须经 Trivy `CRITICAL,HIGH`（`ignore-unfixed`）**阻断**；豁免逐条登记在 `.trivyignore.yaml`（理由 + expiration）。
