@@ -1,0 +1,21 @@
+{# partials/sys-widget.html — 右下角系统状态浮窗（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+    <!-- ===== 自动系统状态组件（右下角 · 默认收起为状态点，点击/hover 展开） ===== -->
+    <div class="sv-sys-widget collapsed" role="status" aria-label="{{ t('system.title') }}">
+        <button class="sv-sys-widget-toggle" id="sysWidgetToggle" aria-label="{{ t('system.title') }}" aria-expanded="false" title="{{ t('system.title') }}">
+            <i class="bi bi-chevron-up"></i>
+        </button>
+        <div class="sv-sys-widget-body collapsed" id="sysWidgetBody">
+            <span class="sw-item">
+                <span class="sv-status-dot online" id="statusDot"></span>
+            </span>
+            <span class="sw-item sw-item-hide-mobile">
+                SeedVR2 v{{ app_version | default('?') }}
+            </span>
+            <span class="sw-item" id="statusModel">{{ t('settings.model_management') }}: {{ t('status.initializing') }}</span>
+            <span class="sw-item" id="statusGpu">GPU: --</span>
+            <span class="sw-item" id="statusMem">
+                <span class="sw-bar"><span class="sw-bar-fill sv-bar-fill-zero" id="statusMemFill"></span></span>
+                <span id="statusMemText">--</span>
+            </span>
+        </div>
+    </div>

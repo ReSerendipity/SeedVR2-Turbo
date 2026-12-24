@@ -416,6 +416,21 @@ class HistoryRecordsMixin:
             want_rowcount=True,
         )
 
+    async def soft_delete_records(self, record_ids: list[int]) -> int:
+        """批量软删除（进回收站）：一次 UPDATE 标记 deleted_at。
+
+        与 ``restore_records`` 对称，供历史页「删除所选」使用；已删除的记录不重复计数。
+        """
+        if not record_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in record_ids)
+        ts = datetime.now().isoformat()
+        return await self._execute_write(
+            f"UPDATE history SET deleted_at = ? WHERE id IN ({placeholders}) AND deleted_at IS NULL",
+            [ts, *record_ids],
+            want_rowcount=True,
+        )
+
     async def list_deleted_records(self, limit: int = 50, offset: int = 0) -> tuple[list[HistoryRecord], int]:
         """列出回收站中的记录（已软删除）。"""
         total_row = await self._fetch_one("SELECT COUNT(*) FROM history WHERE deleted_at IS NOT NULL")

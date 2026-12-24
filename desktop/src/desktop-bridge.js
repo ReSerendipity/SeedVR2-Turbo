@@ -57,10 +57,20 @@
   }
 
   // ---------- 小工具 ----------
+  // SeedVR2 已由 app.js 显式挂到 window；这里保留裸标识符兜底，避免它未来改回
+  // 顶层 const 时本文件的判空再次静默失效（曾导致 toast 走兜底框、白名单授权直接 return）。
+  function appApi() {
+    if (window.SeedVR2 && window.SeedVR2.api) return window.SeedVR2;
+    try {
+      if (typeof SeedVR2 !== "undefined" && SeedVR2 && SeedVR2.api) return SeedVR2;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
   function toast(msg, type) {
     try {
-      if (window.SeedVR2 && typeof window.SeedVR2.toast === "function") {
-        window.SeedVR2.toast(msg, type || "info");
+      var app = appApi();
+      if (app && typeof app.toast === "function") {
+        app.toast(msg, type || "info");
         return;
       }
     } catch (e) {}
@@ -144,7 +154,7 @@
           }
         }
       }
-    }, 1000);
+    }, 2000);
   }
 
   // 通过全局 SSE 事件精确感知完成（若 app.js 暴露了钩子则优先用，否则兜底轮询）
@@ -159,7 +169,14 @@
         notifyTaskDone("SeedVR2 处理完成", "任务已完成，点击查看详情");
       }
     });
-    if (document.body) mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    // §8.9：只观察进度卡/批量进度卡容器（状态徽标都在其中），不再观察整个 document.body
+    var containers = ["progressCard", "batchProgressCard"]
+      .map(function (id) { return document.getElementById(id); })
+      .filter(Boolean);
+    if (!containers.length) return;
+    containers.forEach(function (el) {
+      mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    });
   }
 
   // ---------- 任务 4：文件拖拽 ----------
@@ -175,8 +192,9 @@
     var dirs = paths.filter(function (p) { return /[\\/]$/.test(p) || !isImageOrVideo(p); });
 
     if (files.length === 1 && dirs.length === 0) {
-      // 单文件 → 读字节构造 File → 注入上传区 → 自动开始
-      injectSingleFile(files[0], input, zone);
+      // 单文件 → 大文件走「登记路径 + 表单按路径提交」（B18，避免 1GB 视频 base64 整读进内存），
+      // 小文件仍走 base64 兜底构造 File 注入上传区。
+      handleSingleDroppedFile(files[0], input, zone);
     } else if (files.length > 1 || dirs.length > 0) {
       // 多文件/文件夹 → 切批量模式，按公共父目录扫描
       var folder = dirs[0] || parentOf(files[0]);
@@ -186,6 +204,42 @@
   function parentOf(p) {
     var idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
     return idx > 0 ? p.slice(0, idx) : null;
+  }
+  // B18：单文件拖拽按路径提交阈值（8MB）；超过则该路径随表单 file_path 提交，
+  // 后端按路径读 + PathGuard 校验，不再经 base64 整读进内存。
+  var MAX_DRAG_BASE64_BYTES = 8 * 1024 * 1024;
+  function handleSingleDroppedFile(path, input, zone) {
+    var size = get_dragged_file_size(path);
+    if (size && size.bytes > MAX_DRAG_BASE64_BYTES && typeof register_dragged_path === "function") {
+      var parent = parentOf(path);
+      var ready = parent ? authorizeDir(parent) : Promise.resolve();
+      ready.then(function () {
+        return register_dragged_path({ path: path });
+      }).then(function () {
+        var hidden = document.getElementById("draggedFilePath");
+        if (!hidden) {
+          hidden = document.createElement("input");
+          hidden.type = "hidden";
+          hidden.id = "draggedFilePath";
+          hidden.name = "file_path";
+          document.body.appendChild(hidden);
+        }
+        hidden.value = path;
+        // 给上传区一个占位 File 供 UI 显示文件名与触发校验，提交时 restore-page.js 读隐藏字段走 file_path
+        var name = path.split(/[\\/]/).pop() || "dropped";
+        var dt = new DataTransfer();
+        dt.items.add(new File([], name, { type: guessMime(name) }));
+        input.files = dt.files;
+        zone.classList.add("has-file");
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        toast("已按路径载入拖入文件：" + name, "success");
+        autoStartWhenReady();
+      }).catch(function (e) {
+        toast("登记拖入路径失败：" + (e && e.message ? e.message : e), "error");
+      });
+    } else {
+      injectSingleFile(path, input, zone);
+    }
   }
   function injectSingleFile(path, input, zone) {
     invoke("read_dragged_file", { path: path }).then(function (b64) {
@@ -243,98 +297,201 @@
     });
   }
   function authorizeDir(dir) {
-    if (!(window.SeedVR2 && window.SeedVR2.api)) return Promise.resolve();
+    var app = appApi();
+    if (!app) return Promise.resolve();
     return Promise.resolve()
-      .then(function () { return window.SeedVR2.api.get("/api/system/settings"); })
+      .then(function () { return app.api.get("/api/system/settings"); })
       .then(function (data) {
         var dirs = (data && data.security && Array.isArray(data.security.allowed_base_dirs)) ? data.security.allowed_base_dirs.slice() : [];
         var norm = function (p) { return String(p).replace(/[\\/]+$/, "").toLowerCase(); };
         if (!dirs.some(function (d) { return norm(d) === norm(dir); })) {
           dirs.push(dir);
-          return window.SeedVR2.api.post("/api/system/settings", { allowed_base_dirs: dirs });
+          return app.api.post("/api/system/settings", { allowed_base_dirs: dirs });
         }
       })
       .catch(function () { /* 授权失败仍可让用户手动添加，忽略 */ });
   }
 
-  // ---------- 任务 8：更新 UI ----------
+  // ---------- 任务 8：更新 UI（class 驱动 + i18n + 焦点陷阱） ----------
+  // 旧实现把全部样式写成内联 style=""，而页面 CSP 的 style-src 已不含 'unsafe-inline'
+  // （见 security_headers.py 的已知偏差记录），于是弹窗在真机上掉样式：无遮罩、无圆角、
+  // 无布局；文案也是硬编码中文。现改为纯 class（样式在 style.css 的 .sv-desktop-update 段）
+  // + window.__I18N__ 取词 + 焦点陷阱/ESC。
   var dlgEl = null;
+  var dlgBusy = false;
+  var dlgPrevFocus = null;
+  var dlgEscHandler = null;
+
+  /** 桥接层取词：单源 window.__I18N__，缺键 console.warn 一次 */
+  var _duMissing = {};
+  function duT(key) {
+    var dict = window.__I18N__ || {};
+    if (typeof dict[key] === "string") return dict[key];
+    if (!_duMissing[key]) {
+      _duMissing[key] = true;
+      console.warn("[i18n] 缺少翻译键: " + key);
+    }
+    return key;
+  }
+
   function ensureDialog() {
     if (dlgEl || !document.body) return dlgEl;
     dlgEl = document.createElement("div");
     dlgEl.id = "sv-desktop-update-dialog";
-    dlgEl.style.cssText = "position:fixed;inset:0;z-index:99998;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45);font-family:'Segoe UI','Microsoft YaHei',system-ui,sans-serif";
+    dlgEl.className = "sv-desktop-update";
+    dlgEl.setAttribute("role", "dialog");
+    dlgEl.setAttribute("aria-modal", "true");
     dlgEl.innerHTML =
-      '<div style="width:440px;max-width:92vw;background:#fff;color:#222;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden">' +
-      '  <div style="padding:18px 22px;font-weight:600;font-size:17px;background:linear-gradient(135deg,#e94560,#f39c12);color:#fff">SeedVR2 更新</div>' +
-      '  <div id="sdu-body" style="padding:20px 22px;font-size:14px;line-height:1.7"></div>' +
-      '  <div style="padding:0 22px 20px;display:flex;gap:10px;justify-content:flex-end" id="sdu-actions"></div>' +
-      '</div>';
+      '<div class="sv-du-card" role="document">' +
+      '  <div class="sv-du-head"><span class="sv-du-title"></span>' +
+      '    <button type="button" class="sv-du-close" data-a="close" aria-label="' + escapeHtml(duT("common.close")) + '">' +
+      '      <i class="bi bi-x"></i>' +
+      "    </button>" +
+      "  </div>" +
+      '  <div class="sv-du-body" id="sdu-body"></div>' +
+      '  <div class="sv-du-actions" id="sdu-actions"></div>' +
+      "</div>";
     document.body.appendChild(dlgEl);
+    dlgEl.querySelector(".sv-du-title").textContent = duT("desktop.update_title");
     return dlgEl;
   }
+
+  function focusables() {
+    if (!dlgEl) return [];
+    return Array.prototype.slice.call(
+      dlgEl.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")
+    ).filter(function (el) { return !el.disabled; });
+  }
+
+  function openDialog() {
+    if (!dlgEl) return;
+    dlgPrevFocus = document.activeElement;
+    dlgEl.classList.add("is-open");
+    var list = focusables();
+    if (list.length) list[0].focus();
+    if (!dlgEscHandler) {
+      dlgEscHandler = function (e) {
+        if (e.key !== "Tab") {
+          if (e.key === "Escape" && !dlgBusy) {
+            e.preventDefault();
+            closeDialog();
+          }
+          return;
+        }
+        // 焦点陷阱：Tab/Shift+Tab 在弹窗内循环
+        var items = focusables();
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      };
+      dlgEl.addEventListener("keydown", dlgEscHandler);
+    }
+  }
+
+  function setActions(html) {
+    var actions = document.getElementById("sdu-actions");
+    if (actions) actions.innerHTML = html;
+    return actions;
+  }
+
+  function btn(a, label, variant) {
+    return (
+      '<button type="button" class="sv-du-btn' + (variant ? " sv-du-btn-" + variant : "") +
+      '" data-a="' + a + '">' + escapeHtml(label) + "</button>"
+    );
+  }
+
   function showUpdateDialog(info) {
     ensureDialog();
     var body = document.getElementById("sdu-body");
     var actions = document.getElementById("sdu-actions");
     if (!dlgEl || !body) return;
+    dlgBusy = false;
     if (!info) {
-      body.innerHTML = '<div>当前已是最新版本。</div>';
-      actions.innerHTML = '<button data-a="close" style="padding:8px 20px;border:none;border-radius:6px;background:#eee;cursor:pointer">关闭</button>';
+      body.innerHTML = '<div class="sv-du-note">' + escapeHtml(duT("desktop.update_up_to_date")) + "</div>";
+      setActions(btn("close", duT("common.close")));
     } else {
-      var log = escapeHtml(info.changelog || "（无变更日志）");
+      var log = info.changelog ? escapeHtml(info.changelog) : escapeHtml(duT("desktop.update_no_changelog"));
       body.innerHTML =
-        '<div style="display:flex;justify-content:space-between;margin-bottom:8px"><span>当前版本</span><strong>' + escapeHtml(info.current || "-") + '</strong></div>' +
-        '<div style="display:flex;justify-content:space-between;margin-bottom:12px"><span>最新版本</span><strong style="color:#e94560">' + escapeHtml(info.version || "-") + '</strong></div>' +
-        '<div style="margin-bottom:6px"><span>更新包大小</span>：<strong>' + fmtSize(info.size) + '</strong></div>' +
-        '<div style="margin:10px 0 4px;color:#666">变更日志</div>' +
-        '<div style="max-height:160px;overflow:auto;background:#f7f7f9;border-radius:8px;padding:10px 12px;font-size:13px;white-space:pre-wrap">' + log + '</div>';
-      actions.innerHTML =
-        '<button data-a="later" style="padding:8px 18px;border:1px solid #ddd;border-radius:6px;background:#fff;cursor:pointer">稍后提醒</button>' +
-        '<button data-a="now" style="padding:8px 22px;border:none;border-radius:6px;background:#e94560;color:#fff;cursor:pointer;font-weight:600">立即更新</button>';
+        '<div class="sv-du-row"><span>' + escapeHtml(duT("desktop.update_current")) + "</span><strong>" +
+        escapeHtml(info.current || "-") + "</strong></div>" +
+        '<div class="sv-du-row"><span>' + escapeHtml(duT("desktop.update_latest")) + '</span><strong class="sv-du-version">' +
+        escapeHtml(info.version || "-") + "</strong></div>" +
+        '<div class="sv-du-row"><span>' + escapeHtml(duT("desktop.update_size")) + "</span><strong>" +
+        fmtSize(info.size) + "</strong></div>" +
+        '<div class="sv-du-label">' + escapeHtml(duT("desktop.update_changelog")) + "</div>" +
+        '<div class="sv-du-log">' + log + "</div>";
+      setActions(btn("later", duT("desktop.update_later"), "ghost") + btn("now", duT("desktop.update_now"), "primary"));
     }
-    dlgEl.style.display = "flex";
     actions.onclick = function (e) {
-      var a = e.target.getAttribute("data-a");
-      if (a === "close") closeDialog();
-      else if (a === "later") { invoke("dismiss_update").catch(function(){}); closeDialog(); }
-      else if (a === "now") startUpdateFlow();
+      var a = e.target.closest("[data-a]");
+      if (!a) return;
+      var key = a.getAttribute("data-a");
+      if (key === "close") closeDialog();
+      else if (key === "later") { invoke("dismiss_update").catch(function () {}); closeDialog(); }
+      else if (key === "now") startUpdateFlow();
     };
+    openDialog();
   }
   function escapeHtml(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
   }
-  function closeDialog() { if (dlgEl) dlgEl.style.display = "none"; }
+  function closeDialog() {
+    if (dlgEl) dlgEl.classList.remove("is-open");
+    if (dlgPrevFocus && typeof dlgPrevFocus.focus === "function") dlgPrevFocus.focus();
+    dlgPrevFocus = null;
+  }
 
   function renderProgress(prog) {
     ensureDialog();
     var body = document.getElementById("sdu-body");
-    var actions = document.getElementById("sdu-actions");
     if (!body) return;
-    var labels = { download: "下载中", verify: "校验中", extract: "解压中", swap: "换载中", restart: "重启中" };
+    dlgBusy = true;
+    var phaseKey = "desktop.update_phase_" + (prog.phase || "download");
     var pct = typeof prog.percent === "number" ? prog.percent : 0;
     body.innerHTML =
-      '<div style="margin-bottom:10px;font-weight:600">' + escapeHtml(labels[prog.phase] || prog.phase) + '</div>' +
-      '<div style="height:10px;border-radius:6px;background:#eee;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:linear-gradient(90deg,#e94560,#f39c12);transition:width .3s"></div></div>' +
-      '<div style="margin-top:8px;color:#666;font-size:13px">' + escapeHtml(prog.message || (pct + "%")) + '</div>';
-    actions.innerHTML = '<span style="color:#999;font-size:13px">请勿关闭窗口…</span>';
-    dlgEl.style.display = "flex";
+      '<div class="sv-du-phase">' + escapeHtml(duT(phaseKey)) + "</div>" +
+      '<div class="sv-du-bar"><div class="sv-du-fill" data-pct="' + pct + '"></div></div>' +
+      '<div class="sv-du-note">' + escapeHtml(prog.message || pct + "%") + "</div>";
+    // 进度宽度走 CSSOM（CSP 允许），不写内联 style 属性
+    var fill = body.querySelector(".sv-du-fill");
+    if (fill) fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    setActions('<span class="sv-du-hint">' + escapeHtml(duT("desktop.update_do_not_close")) + "</span>");
+    openDialog();
   }
 
   function startUpdateFlow() {
-    renderProgress({ phase: "download", percent: 0, message: "准备下载…" });
+    renderProgress({ phase: "download", percent: 0, message: duT("desktop.update_preparing") });
     invoke("start_update").catch(function (e) {
       showUpdateDialogError(e && e.message ? e.message : String(e));
     });
   }
   function showUpdateDialogError(msg) {
+    ensureDialog();
     var body = document.getElementById("sdu-body");
-    var actions = document.getElementById("sdu-actions");
-    if (body) body.innerHTML = '<div style="color:#c0392b">更新失败（已自动回滚，应用不受影响）：</div><div style="margin-top:8px;font-size:13px">' + escapeHtml(msg) + "</div>";
-    if (actions) actions.innerHTML = '<button data-a="close" style="padding:8px 20px;border:none;border-radius:6px;background:#eee;cursor:pointer">关闭</button>';
-    if (dlgEl) { dlgEl.style.display = "flex"; actions && (actions.onclick = function (e) { if (e.target.getAttribute("data-a") === "close") closeDialog(); }); }
+    dlgBusy = false;
+    if (body) {
+      body.innerHTML =
+        '<div class="sv-du-error">' + escapeHtml(duT("desktop.update_failed")) + "</div>" +
+        '<div class="sv-du-note">' + escapeHtml(msg) + "</div>";
+    }
+    var actions = setActions(btn("close", duT("common.close")));
+    if (actions) {
+      actions.onclick = function (e) {
+        var a = e.target.closest("[data-a]");
+        if (a && a.getAttribute("data-a") === "close") closeDialog();
+      };
+    }
+    openDialog();
   }
 
   // ---------- 事件订阅 ----------
@@ -347,26 +504,43 @@
     listen("update-progress", function (p) { renderProgress(p); });
     // 自更新：/S /RELAUNCH 安装完自动重启，不会出现 update-done。
     listen("update-installing", function (r) {
+      ensureDialog();
       var body = document.getElementById("sdu-body");
-      var actions = document.getElementById("sdu-actions");
-      if (body) body.innerHTML = '<div style="color:#27ae60;font-weight:600;font-size:16px;text-align:center;padding:20px 0">✓ ' + escapeHtml((r && r.message) || "应用即将关闭，安装程序将自动完成更新并重新启动。") + "</div>";
-      if (actions) actions.innerHTML = "";
+      if (body) {
+        body.innerHTML = '<div class="sv-du-ok">✓ ' + escapeHtml((r && r.message) || duT("desktop.update_installing")) + "</div>";
+      }
+      setActions("");
+      openDialog();
     });
     listen("update-done", function (r) {
-      notifyShell("SeedVR2 更新完成", (r && r.message) || "应用已更新到最新版本");
+      notifyShell(duT("desktop.update_done"), (r && r.message) || duT("desktop.update_done_desc"));
+      ensureDialog();
       var body = document.getElementById("sdu-body");
-      var actions = document.getElementById("sdu-actions");
-      if (body) body.innerHTML = '<div style="color:#27ae60;font-weight:600;font-size:16px;text-align:center;padding:20px 0">✓ ' + escapeHtml((r && r.message) || "更新完成") + "</div>";
-      if (actions) actions.innerHTML = '<button data-a="close" style="padding:8px 22px;border:none;border-radius:6px;background:#e94560;color:#fff;cursor:pointer">完成</button>' + (actions.onclick = function (e) { if (e.target.getAttribute("data-a") === "close") closeDialog(); });
+      dlgBusy = false;
+      if (body) {
+        body.innerHTML = '<div class="sv-du-ok">✓ ' + escapeHtml((r && r.message) || duT("desktop.update_done")) + "</div>";
+      }
+      var actions = setActions(btn("close", duT("desktop.update_finish"), "primary"));
+      if (actions) {
+        actions.onclick = function (e) {
+          var a = e.target.closest("[data-a]");
+          if (a && a.getAttribute("data-a") === "close") closeDialog();
+        };
+      }
+      openDialog();
     });
-    listen("update-error", function (e) { showUpdateDialogError((e && e.message) || "更新失败"); });
+    listen("update-error", function (e) { showUpdateDialogError((e && e.message) || duT("desktop.update_failed")); });
     listen("open-update-dialog", function () { showUpdateDialogFromState(); });
     listen("update-not-available", function () { showUpdateDialog(null); });
-    listen("update-check-failed", function (e) { var m = (e && e.message) || ""; showUpdateDialogError("检查更新失败：" + m + (m && /请求|连接|超时|TLS|网络|HTTP/i.test(m) ? "\n\n提示：无法连接到更新服务器（GitHub）。请检查网络连接或代理设置后重试。" : "")); });
+    listen("update-check-failed", function (e) {
+      var m = (e && e.message) || "";
+      var hint = m && /请求|连接|超时|TLS|网络|HTTP/i.test(m) ? "\n\n" + duT("desktop.update_check_hint") : "";
+      showUpdateDialogError(duT("desktop.update_check_failed") + ": " + m + hint);
+    });
   }
   function tryShowOnUpdateWindow(info) {
     // 若更新窗口已存在（本窗非 update.html），交给它自己拉取；主窗只提示角标
-    toast("发现新版本 " + (info.version || ""), "info");
+    toast(duT("desktop.update_available") + " " + (info.version || ""), "info");
   }
   function showUpdateDialogFromState() {
     Promise.all([invoke("get_update_state", {}), invoke("get_pending_update", {}).catch(function(){return null;})])
@@ -375,7 +549,7 @@
         var pending = (st.pending && st.pending.info) || res[1] || null;
         showUpdateDialog(pending);
       })
-      .catch(function (e) { showUpdateDialogError("无法获取版本信息：" + (e && e.message ? e.message : e)); });
+      .catch(function (e) { showUpdateDialogError(duT("desktop.update_state_failed") + ": " + (e && e.message ? e.message : e)); });
   }
 
   // ---------- 拖拽事件（Tauri 原生 → 本窗）----------
@@ -501,6 +675,13 @@
     notify: notifyShell,
     showUpdateDialog: showUpdateDialog,
     checkUpdate: function () { return invoke("check_update", { auto: false }); },
+    // 设置页「桌面」分区（B13）：壳偏好读写 + 日志目录 + 命令式检查更新
+    getAppConfig: function () { return invoke("get_app_config", {}); },
+    setCloseToTray: function (enabled) { return invoke("set_close_to_tray", { enabled: !!enabled }); },
+    setNotificationSound: function (enabled) { return invoke("set_notification_sound", { enabled: !!enabled }); },
+    setAutoCheckUpdate: function (enabled) { return invoke("set_auto_check_update", { enabled: !!enabled }); },
+    openLogDir: function () { return invoke("open_log_dir", {}); },
+    triggerCheckUpdate: function () { return invoke("trigger_check_update", {}); },
     // 供 app.js / 页面脚本在任务生命周期节点调用（浏览器模式不存在，调用方需判空）
     onTaskStart: onTaskStart,
     onTaskEnd: onTaskEnd,

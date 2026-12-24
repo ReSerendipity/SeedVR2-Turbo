@@ -150,6 +150,8 @@ async def get_history(
     search: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    order_by: str = Query("created_at", description="排序字段：created_at / processing_time / id"),
+    order_dir: str = Query("desc", pattern="^(asc|desc)$", description="排序方向：asc / desc"),
 ):
     """获取历史记录列表（JSON 格式）。
 
@@ -161,6 +163,8 @@ async def get_history(
     - search (optional): 全文搜索关键词
     - page (optional): 页码，默认 1，最小 1
     - page_size (optional): 每页条数，默认 20，范围 1-100
+    - order_by (optional): 排序字段，默认 created_at（白名单在 DB 层校验，非法值回落默认）
+    - order_dir (optional): 排序方向，默认 desc；搜索路径固定按相关时间倒序
 
     返回格式（JSON）：
     {
@@ -178,6 +182,8 @@ async def get_history(
         search: 搜索关键词。
         page: 页码。
         page_size: 每页条数。
+        order_by: 排序字段。
+        order_dir: 排序方向。
 
     Returns:
         包含历史记录和分页信息的字典。
@@ -186,7 +192,12 @@ async def get_history(
         records, total = await history_db.search_records(query=search, limit=page_size, offset=(page - 1) * page_size)
     else:
         records, total = await history_db.get_records(
-            task_type=task_type, status=status, limit=page_size, offset=(page - 1) * page_size
+            task_type=task_type,
+            status=status,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+            order_by=order_by,
+            order_dir=order_dir.upper(),
         )
 
     # 清理已被 retention 策略删除的输出文件引用：记录仍在但文件已不存在时，
@@ -424,6 +435,7 @@ async def pin_history_record(
 async def clear_history(
     before_date: str | None = None,
     status: str | None = None,
+    record_ids: list[int] = Query(default=[], description="仅清除这些记录（历史页「删除所选」）"),
     hard: bool = Query(False, description="True=物理删除(连带清理文件)；默认 False=软删除进回收站"),
     history_db: HistoryDB = Depends(get_history_db),
     config: dict = Depends(get_config),
@@ -438,11 +450,23 @@ async def clear_history(
     查询参数：
     - before_date (optional): 清除此日期之前的记录。
     - status (optional): 仅清除指定状态的记录（如 "failed"、"cancelled"）。
+    - record_ids (optional): 仅清除这些记录；给出时忽略 before_date/status。
     - hard (bool, 默认 false): True=物理删除（不可恢复）。
 
     Returns:
         {"deleted_count": int, "removed_files": int, "mode": "recycled"|"hard"}
     """
+    if record_ids:
+        if hard:
+            records = [r for r in [await history_db.get_record(i) for i in record_ids] if r]
+            count = 0
+            for record in records:
+                if record.id is not None and await history_db.delete_record(record.id, soft=False):
+                    count += 1
+            removed_files = await remove_record_artifacts(records, history_db, config)
+            return {"deleted_count": count, "removed_files": removed_files, "mode": "hard"}
+        count = await history_db.soft_delete_records(record_ids)
+        return {"deleted_count": count, "removed_files": 0, "mode": "recycled"}
     if hard:
         records = await history_db.get_records_filtered(before_date, status=status)
         count = await history_db.clear_records(before_date, status=status, soft=False)

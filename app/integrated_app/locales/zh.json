@@ -9,7 +9,8 @@
     "history": "历史记录",
     "system": "系统状态",
     "settings": "关于",
-    "downloads": "下载管理"
+    "downloads": "下载管理",
+    "tasks": "任务中心"
   },
   "home": {
     "hero_title": "让每一帧画面，",
@@ -80,7 +81,8 @@
     "kbd_left_click": "左键",
     "kbd_double_click": "双击",
     "kbd_space": "空格",
-    "switch_font": "切换标题字体"
+    "switch_font": "切换标题字体",
+    "copy": "复制"
   },
   "video": {
     "title": "视频修复",
@@ -322,7 +324,7 @@
     "cancel_batch_task": "取消批量任务",
     "cancel_batch_confirm": "确定要取消当前批量修复任务吗？已处理进度将丢失。",
     "batch_task_cancelled": "批量任务已取消",
-    "no_files_found": "未找到可处理文件",
+    "no_files_found": "未找到可处理文件：请确认路径正确且含图片/视频；若目录无权限，请先「添加允许目录」再扫描",
     "replace": "替换",
     "allow_dirs_title": "允许目录管理",
     "allow_dirs_loading": "正在加载允许目录…",
@@ -403,7 +405,31 @@
     "agreement_confirm": "同意并开始使用",
     "save_default_label": "保存为默认设置",
     "reset_default_label": "重置为默认值",
-    "apply_recommend_label": "一键应用推荐"
+    "apply_recommend_label": "一键应用推荐",
+    "compare_needs_source": "前后对比需要原始素材接口，当前不可用",
+    "progress_parse_error": "进度数据解析失败，已保持连接继续接收",
+    "refresh_loses_progress": "刷新或关闭页面会丢失当前任务进度",
+    "task_not_found": "任务已不存在或已过期",
+    "task_running": "已有修复任务在进行中",
+    "task_stuck": "任务似乎已卡死，请重新开始",
+    "upload_stage": "上传中",
+    "upload_progress": "{done} / {total} MB · {speed} MB/s",
+    "file_too_large": "文件超过上传上限（最大 {size}MB），请压缩或改用批量模式按路径处理",
+    "batch_poll_failed": "批量进度连续 {count} 次获取失败，已停止自动刷新（可手动刷新页面查看结果）",
+    "reset_confirm_title": "重置为默认值",
+    "reset_confirm_msg": "确定要重置所有参数为默认值吗？",
+    "preset_name_title": "方案名称",
+    "preset_name_default": "方案 {n}",
+    "vram_preflight_title": "显存风险较高",
+    "vram_preflight_msg": "按当前参数预计需要 {est} GB 显存，可用约 {avail} GB，可能因显存不足失败。",
+    "vram_preflight_apply": "应用推荐参数并继续",
+    "vram_preflight_keep": "仍按当前参数继续",
+    "batch_results": "批量结果",
+    "batch_result_open": "前后对比",
+    "adv_desc_dit": "何时调整：模型、精度与分块交换在此改。追求画质或显存不足时切 FP8 / 增大 block swap；其余情况保持推荐默认。",
+    "adv_desc_vae": "何时调整：VAE 编解码与分块大小。大图高分辨率 OOM 时调小 tile；显存充裕时可增大 tile 减少接缝并提速。",
+    "adv_desc_upscaler": "何时调整：放大策略与输出尺寸上限。需要改放大行为时调整；显存受限时保留 max resolution 上限防止中间张量过大。",
+    "gpu_help_msg": "① 确认机器配备 NVIDIA 独立显卡；② 前往 NVIDIA 官网安装/更新 Game Ready 或 Studio 驱动并重启电脑；③ 终端运行 nvidia-smi 能识别显卡后，重启本服务或点击「重新检测」。"
   },
   "history": {
     "title": "历史记录",
@@ -415,7 +441,7 @@
     "no_records": "暂无记录",
     "no_records_desc": "修复任务完成后会自动记录在这里",
     "load_failed": "加载失败",
-    "clear_confirm": "确定要清空所有历史记录吗？此操作不可恢复。",
+    "clear_confirm": "记录将移入回收站（可在回收站恢复），产物文件保留。继续？",
     "cleared": "历史记录已清空",
     "clear_failed": "清空失败",
     "all_types": "全部类型",
@@ -450,7 +476,39 @@
     "stat_total_output": "累计输出体积",
     "stat_avg_time": "平均单任务耗时",
     "clear_include_completed": "同时清除已完成记录",
-    "records": "条记录"
+    "records": "条记录",
+    "delete_confirm": "确定要删除此记录吗？",
+    "delete_confirm_msg": "确定要删除此记录吗？",
+    "delete_confirm_title": "删除记录",
+    "delete_failed": "删除失败",
+    "record_deleted": "记录已删除",
+    "scope": "视图范围",
+    "scope_active": "历史记录",
+    "scope_recycle": "回收站",
+    "recycled": "已移入回收站",
+    "restore": "恢复",
+    "restored": "已恢复",
+    "restore_failed": "恢复失败",
+    "purge": "彻底清除",
+    "purge_confirm_title": "彻底清除",
+    "purge_confirm_msg": "彻底清除后记录与产物文件将立即删除，且无法恢复。确定继续？",
+    "purge_old": "彻底清除 30 天前的回收站记录",
+    "purge_old_confirm": "将彻底清除回收站中 30 天前的记录及其产物文件，无法恢复。确定继续？",
+    "purged": "已彻底清除",
+    "purge_failed": "彻底清除失败",
+    "recycle_empty": "回收站是空的",
+    "recycle_empty_desc": "删除的记录会先进入回收站，可以在这里恢复；超期记录会被自动清理。",
+    "sort": "排序",
+    "sort_newest": "最新优先",
+    "sort_oldest": "最早优先",
+    "sort_slowest": "耗时最长",
+    "select_all": "全选",
+    "select_row": "选择该记录",
+    "delete_selected": "删除所选",
+    "delete_selected_confirm_title": "删除所选记录？",
+    "delete_selected_confirm_msg": "将把 {n} 条记录移入回收站（可恢复），产物文件保留。",
+    "batch_deleted": "已删除 {n} 条记录（可在回收站恢复）",
+    "batch_delete_failed": "批量删除失败"
   },
   "system": {
     "title": "系统状态",
@@ -502,7 +560,9 @@
     "vram_frames": "帧数 (图像=1)",
     "vram_tile_size": "Tile 大小",
     "vram_estimate_btn": "估算 & 推荐",
-    "vram_estimating": "估算中..."
+    "vram_estimating": "估算中...",
+    "notice": "系统通知",
+    "reconnected": "已重新连接"
   },
   "settings": {
     "title": "关于",
@@ -618,7 +678,18 @@
     "social_zhihu": "知乎",
     "model_management": "模型管理",
     "vram_col_model": "模型",
-    "vram_quant_note": "量化权重（INT8-ConvRot / MXFP8 / NVFP4）在加载期反量化为 FP16 参与计算，因此显存占用与 FP16 相同；其收益是磁盘与下载体积更小，而非省显存。"
+    "vram_quant_note": "量化权重（INT8-ConvRot / MXFP8 / NVFP4）在加载期反量化为 FP16 参与计算，因此显存占用与 FP16 相同；其收益是磁盘与下载体积更小，而非省显存。",
+    "desktop_section": "桌面应用",
+    "desktop_close_to_tray": "关闭窗口时最小化到托盘",
+    "desktop_close_to_tray_hint": "开启后点窗口右上角 X 只是隐藏到托盘，真正退出请用托盘菜单的「退出」。",
+    "desktop_notification_sound": "任务完成时播放提示音",
+    "desktop_auto_check_update": "启动时自动检查更新",
+    "desktop_actions": "其他操作",
+    "desktop_open_logs": "打开日志目录",
+    "desktop_check_update": "检查更新",
+    "desktop_saved": "设置已保存",
+    "desktop_save_failed": "保存失败",
+    "desktop_checking": "正在检查更新…"
   },
   "status": {
     "gpu_detecting": "正在检测 GPU...",
@@ -649,7 +720,8 @@
     "double_res_tip": "开启后上传图片或视频自动按短边×2设置分辨率，手动输入无效",
     "double_res_hint_default": "上传图片或视频后将按短边×2自动计算（两倍模式下不可手动修改）",
     "double_res_applied": "已按短边×2自动填充分辨率和分块参数",
-    "initializing": "初始化中"
+    "initializing": "初始化中",
+    "model_error": "错误"
   },
   "downloads": {
     "title": "下载管理",
@@ -688,6 +760,92 @@
   "license": {
     "updated": "许可已更新。",
     "view": "查看许可",
-    "accept": "接受"
+    "accept": "接受",
+    "accept_failed": "协议接受失败，请重试"
+  },
+  "error": {
+    "400": "请求参数有误",
+    "401": "请先登录",
+    "403": "没有权限执行此操作",
+    "404": "请求的资源不存在",
+    "408": "请求超时，请重试",
+    "409": "操作冲突，请刷新后重试",
+    "422": "提交的数据格式有误",
+    "429": "操作过于频繁，请稍后再试",
+    "500": "服务器内部错误，请稍后重试",
+    "502": "服务暂时不可用",
+    "503": "服务维护中，请稍后重试",
+    "504": "请求超时，请重试",
+    "action_retry": "重试",
+    "default": "请求失败",
+    "network_error": "网络错误",
+    "request_failed": "请求失败",
+    "send_failed": "发送请求失败",
+    "action_apply_recommend": "应用推荐参数",
+    "action_manage_allowlist": "管理允许目录",
+    "action_use_batch": "改用批量模式",
+    "action_open_downloads": "前往下载管理"
+  },
+  "dir": {
+    "empty": "空目录",
+    "enter_path": "请输入路径",
+    "error": "加载失败",
+    "loading": "加载中...",
+    "open_failed": "打开失败",
+    "opened": "已在文件管理器中打开"
+  },
+  "form": {
+    "min_value": "最小值为 {min}",
+    "max_value": "最大值为 {max}"
+  },
+  "locale": {
+    "switched": "语言已切换",
+    "switch_failed": "语言切换失败"
+  },
+  "task": {
+    "canceled": "任务已取消",
+    "cancel_failed": "取消失败"
+  },
+  "time": {
+    "day": "天",
+    "hour": "时",
+    "minute": "分",
+    "second": "秒"
+  },
+  "desktop": {
+    "update_title": "SeedVR2 更新",
+    "update_current": "当前版本",
+    "update_latest": "最新版本",
+    "update_size": "更新包大小",
+    "update_changelog": "变更日志",
+    "update_no_changelog": "（无变更日志）",
+    "update_up_to_date": "当前已是最新版本。",
+    "update_later": "稍后提醒",
+    "update_now": "立即更新",
+    "update_finish": "完成",
+    "update_preparing": "准备下载…",
+    "update_do_not_close": "请勿关闭窗口…",
+    "update_failed": "更新失败（已自动回滚，应用不受影响）",
+    "update_installing": "应用即将关闭，安装程序将自动完成更新并重新启动。",
+    "update_done": "SeedVR2 更新完成",
+    "update_done_desc": "应用已更新到最新版本",
+    "update_check_failed": "检查更新失败",
+    "update_check_hint": "提示：无法连接到更新服务器（GitHub）。请检查网络连接或代理设置后重试。",
+    "update_available": "发现新版本",
+    "update_state_failed": "无法获取版本信息",
+    "update_phase_download": "下载中",
+    "update_phase_verify": "校验中",
+    "update_phase_extract": "解压中",
+    "update_phase_swap": "换载中",
+    "update_phase_restart": "重启中"
+  },
+  "help": {
+    "title": "键盘快捷键",
+    "nav": "跳转到对应页面（首页 / 修复 / 历史 / 关于 / 下载 / 系统状态）",
+    "submit": "提交当前修复任务（需已选文件且按钮可用）",
+    "escape": "取消当前任务 / 关闭弹窗与抽屉",
+    "viewer": "对比与预览查看器：方向键平移、± 缩放、F 适配、0 原像素、H/V 切换对比方向",
+    "play": "对比查看器：播放 / 暂停",
+    "help": "打开 / 关闭本帮助"
   }
 }

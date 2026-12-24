@@ -9,7 +9,8 @@
     "history": "歷史記錄",
     "system": "系統狀態",
     "settings": "關於",
-    "downloads": "下載管理"
+    "downloads": "下載管理",
+    "tasks": "任務中心"
   },
   "home": {
     "hero_title": "讓每一幀畫面，",
@@ -80,7 +81,8 @@
     "kbd_left_click": "左鍵",
     "kbd_double_click": "雙擊",
     "kbd_space": "空白鍵",
-    "switch_font": "切換標題字型"
+    "switch_font": "切換標題字型",
+    "copy": "複製"
   },
   "video": {
     "title": "影片修復",
@@ -321,7 +323,7 @@
     "cancel_batch_task": "取消批次任務",
     "cancel_batch_confirm": "確定要取消當前批次修復任務嗎？已處理進度將遺失。",
     "batch_task_cancelled": "批次任務已取消",
-    "no_files_found": "未找到可處理檔案",
+    "no_files_found": "未找到可處理檔案：請確認路徑正確且含圖片/影片；若目錄無權限，請先「新增允許目錄」再掃描",
     "replace": "取代",
     "allow_dirs_title": "允許目錄管理",
     "allow_dirs_loading": "正在載入允許目錄…",
@@ -403,7 +405,31 @@
     "agreement_confirm": "同意並開始使用",
     "save_default_label": "儲存為預設設定",
     "reset_default_label": "重設為預設值",
-    "apply_recommend_label": "一鍵套用推薦"
+    "apply_recommend_label": "一鍵套用推薦",
+    "compare_needs_source": "前後對比需要原始素材介面，目前不可用",
+    "progress_parse_error": "進度資料解析失敗，已保持連線繼續接收",
+    "refresh_loses_progress": "重新整理或關閉頁面會遺失目前任務進度",
+    "task_not_found": "任務已不存在或已過期",
+    "task_running": "已有修復任務在進行中",
+    "task_stuck": "任務似乎已卡死，請重新開始",
+    "upload_stage": "上傳中",
+    "upload_progress": "{done} / {total} MB · {speed} MB/s",
+    "file_too_large": "檔案超過上傳上限（最大 {size}MB），請壓縮或改用批次模式按路徑處理",
+    "batch_poll_failed": "批次進度連續 {count} 次取得失敗，已停止自動重新整理（可手動重新整理頁面查看結果）",
+    "reset_confirm_title": "重設為預設值",
+    "reset_confirm_msg": "確定要將所有參數重設為預設值嗎？",
+    "preset_name_title": "方案名稱",
+    "preset_name_default": "方案 {n}",
+    "vram_preflight_title": "顯存風險較高",
+    "vram_preflight_msg": "依目前參數預計需要 {est} GB 顯存，可用約 {avail} GB，可能因顯存不足失敗。",
+    "vram_preflight_apply": "套用推薦參數並繼續",
+    "vram_preflight_keep": "仍依目前參數繼續",
+    "batch_results": "批次結果",
+    "batch_result_open": "前後對比",
+    "adv_desc_dit": "何時調整：模型、精度與區塊交換在此改。追求畫質或顯存不足時切 FP8／增大 block swap；其餘情況保持推薦預設。",
+    "adv_desc_vae": "何時調整：VAE 編解碼與分塊大小。大圖高解析度 OOM 時調小 tile；顯存充裕時可增大 tile 減少接縫並提速。",
+    "adv_desc_upscaler": "何時調整：放大策略與輸出尺寸上限。需要改放大行為時調整；顯存受限時保留 max resolution 上限防止中間張量過大。",
+    "gpu_help_msg": "① 確認機器配備 NVIDIA 獨立顯卡；② 前往 NVIDIA 官網安裝／更新 Game Ready 或 Studio 驅動並重啟電腦；③ 終端執行 nvidia-smi 能辨識顯卡後，重啟本服務或點擊「重新偵測」。"
   },
   "history": {
     "title": "歷史記錄",
@@ -415,7 +441,7 @@
     "no_records": "暫無記錄",
     "no_records_desc": "修復任務完成後會自動記錄在這裡",
     "load_failed": "載入失敗",
-    "clear_confirm": "確定要清空所有歷史記錄嗎？此操作不可恢復。",
+    "clear_confirm": "記錄將移入回收筒（可在回收筒還原），產物檔案保留。繼續？",
     "cleared": "歷史記錄已清空",
     "clear_failed": "清空失敗",
     "all_types": "全部類型",
@@ -450,7 +476,39 @@
     "stat_total_output": "累計輸出體積",
     "stat_avg_time": "平均單任務耗時",
     "clear_include_completed": "同時清除已完成記錄",
-    "records": "則記錄"
+    "records": "則記錄",
+    "delete_confirm": "確定要刪除此記錄嗎？",
+    "delete_confirm_msg": "確定要刪除此記錄嗎？",
+    "delete_confirm_title": "刪除記錄",
+    "delete_failed": "刪除失敗",
+    "record_deleted": "記錄已刪除",
+    "scope": "檢視範圍",
+    "scope_active": "歷史記錄",
+    "scope_recycle": "資源回收筒",
+    "recycled": "已移入回收筒",
+    "restore": "還原",
+    "restored": "已還原",
+    "restore_failed": "還原失敗",
+    "purge": "徹底清除",
+    "purge_confirm_title": "徹底清除",
+    "purge_confirm_msg": "徹底清除後記錄與產物檔案將立即刪除，且無法還原。確定繼續？",
+    "purge_old": "徹底清除 30 天前的回收筒記錄",
+    "purge_old_confirm": "將徹底清除回收筒中 30 天前的記錄及其產物檔案，無法還原。確定繼續？",
+    "purged": "已徹底清除",
+    "purge_failed": "徹底清除失敗",
+    "recycle_empty": "回收筒是空的",
+    "recycle_empty_desc": "刪除的記錄會先進入回收筒，可以在這裡還原；逾期記錄會被自動清理。",
+    "sort": "排序",
+    "sort_newest": "最新優先",
+    "sort_oldest": "最早優先",
+    "sort_slowest": "耗時最長",
+    "select_all": "全選",
+    "select_row": "選取此記錄",
+    "delete_selected": "刪除所選",
+    "delete_selected_confirm_title": "刪除所選記錄？",
+    "delete_selected_confirm_msg": "將把 {n} 條記錄移入資源回收筒（可復原），產物檔案保留。",
+    "batch_deleted": "已刪除 {n} 條記錄（可於資源回收筒復原）",
+    "batch_delete_failed": "批次刪除失敗"
   },
   "system": {
     "title": "系統狀態",
@@ -502,7 +560,9 @@
     "vram_frames": "格數 (圖片=1)",
     "vram_tile_size": "Tile 大小",
     "vram_estimate_btn": "估算 & 推薦",
-    "vram_estimating": "估算中..."
+    "vram_estimating": "估算中...",
+    "notice": "系統通知",
+    "reconnected": "已重新連線"
   },
   "settings": {
     "title": "關於",
@@ -618,7 +678,18 @@
     "social_zhihu": "知乎",
     "model_management": "模型管理",
     "vram_col_model": "模型",
-    "vram_quant_note": "量化權重（INT8-ConvRot / MXFP8 / NVFP4）在載入期反量化為 FP16 參與計算，因此顯存占用與 FP16 相同；其收益是磁碟與下載體積更小，而非省顯存。"
+    "vram_quant_note": "量化權重（INT8-ConvRot / MXFP8 / NVFP4）在載入期反量化為 FP16 參與計算，因此顯存占用與 FP16 相同；其收益是磁碟與下載體積更小，而非省顯存。",
+    "desktop_section": "桌面應用程式",
+    "desktop_close_to_tray": "關閉視窗時最小化到系統匣",
+    "desktop_close_to_tray_hint": "開啟後點視窗右上角 X 只會隱藏到系統匣，真正結束請用系統匣選單的「結束」。",
+    "desktop_notification_sound": "任務完成時播放提示音",
+    "desktop_auto_check_update": "啟動時自動檢查更新",
+    "desktop_actions": "其他操作",
+    "desktop_open_logs": "開啟日誌目錄",
+    "desktop_check_update": "檢查更新",
+    "desktop_saved": "設定已儲存",
+    "desktop_save_failed": "儲存失敗",
+    "desktop_checking": "正在檢查更新…"
   },
   "status": {
     "gpu_detecting": "正在偵測 GPU...",
@@ -649,7 +720,8 @@
     "double_res_tip": "開啟後上傳圖片或影片自動按短邊×2設定解析度，手動輸入無效",
     "double_res_hint_default": "上傳圖片或影片後將按短邊×2自動計算（兩倍模式下不可手動修改）",
     "double_res_applied": "已按短邊×2自動填入解析度和分塊參數",
-    "initializing": "初始化中"
+    "initializing": "初始化中",
+    "model_error": "錯誤"
   },
   "downloads": {
     "title": "下載管理",
@@ -688,6 +760,92 @@
   "license": {
     "updated": "授權已更新。",
     "view": "查看授權",
-    "accept": "接受"
+    "accept": "接受",
+    "accept_failed": "協議接受失敗，請重試"
+  },
+  "error": {
+    "400": "請求參數有誤",
+    "401": "請先登入",
+    "403": "沒有權限執行此操作",
+    "404": "請求的資源不存在",
+    "408": "請求逾時，請重試",
+    "409": "操作衝突，請重新整理後重試",
+    "422": "提交的資料格式有誤",
+    "429": "操作過於频繁，請稍後再試",
+    "500": "伺服器內部錯誤，請稍後重試",
+    "502": "服務暫時不可用",
+    "503": "服務維護中，請稍後重試",
+    "504": "請求逾時，請重試",
+    "action_retry": "重試",
+    "default": "請求失敗",
+    "network_error": "網路錯誤",
+    "request_failed": "請求失敗",
+    "send_failed": "發送請求失敗",
+    "action_apply_recommend": "套用推薦參數",
+    "action_manage_allowlist": "管理允許目錄",
+    "action_use_batch": "改用批次模式",
+    "action_open_downloads": "前往下載管理"
+  },
+  "dir": {
+    "empty": "空目錄",
+    "enter_path": "請輸入路徑",
+    "error": "載入失敗",
+    "loading": "載入中...",
+    "open_failed": "開啟失敗",
+    "opened": "已在檔案管理器中開啟"
+  },
+  "form": {
+    "min_value": "最小值為 {min}",
+    "max_value": "最大值為 {max}"
+  },
+  "locale": {
+    "switched": "語言已切換",
+    "switch_failed": "語言切換失敗"
+  },
+  "task": {
+    "canceled": "任務已取消",
+    "cancel_failed": "取消失敗"
+  },
+  "time": {
+    "day": "天",
+    "hour": "時",
+    "minute": "分",
+    "second": "秒"
+  },
+  "desktop": {
+    "update_title": "SeedVR2 更新",
+    "update_current": "目前版本",
+    "update_latest": "最新版本",
+    "update_size": "更新包大小",
+    "update_changelog": "變更日誌",
+    "update_no_changelog": "（無變更日誌）",
+    "update_up_to_date": "目前已是最新版本。",
+    "update_later": "稍後提醒",
+    "update_now": "立即更新",
+    "update_finish": "完成",
+    "update_preparing": "準備下載…",
+    "update_do_not_close": "請勿關閉視窗…",
+    "update_failed": "更新失敗（已自動回滾，應用不受影響）",
+    "update_installing": "應用即將關閉，安裝程式將自動完成更新並重新啟動。",
+    "update_done": "SeedVR2 更新完成",
+    "update_done_desc": "應用已更新到最新版本",
+    "update_check_failed": "檢查更新失敗",
+    "update_check_hint": "提示：無法連線到更新伺服器（GitHub）。請檢查網路連線或代理設定後重試。",
+    "update_available": "發現新版本",
+    "update_state_failed": "無法取得版本資訊",
+    "update_phase_download": "下載中",
+    "update_phase_verify": "校驗中",
+    "update_phase_extract": "解壓中",
+    "update_phase_swap": "換載中",
+    "update_phase_restart": "重新啟動中"
+  },
+  "help": {
+    "title": "鍵盤快速鍵",
+    "nav": "跳轉到對應頁面（首頁 / 修復 / 歷史 / 關於 / 下載 / 系統狀態）",
+    "submit": "提交目前修復任務（需已選檔案且按鈕可用）",
+    "escape": "取消目前任務 / 關閉彈窗與抽屜",
+    "viewer": "對比與預覽檢視器：方向鍵平移、± 縮放、F 適應、0 原像素、H/V 切換對比方向",
+    "play": "對比檢視器：播放 / 暫停",
+    "help": "開啟 / 關閉本說明"
   }
 }

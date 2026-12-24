@@ -22,7 +22,7 @@ import {
   mockScanFolderSuccess,
 } from '../fixtures/api-mocks';
 import { VIDEO_FILES } from '../fixtures/test-data';
-import { waitForToast, waitForErrorToast } from '../utils/wait-helpers';
+import { waitForToast, waitForErrorToast, openParamsDrawerIfCollapsed } from '../utils/wait-helpers';
 
 test.describe('Video Restore Flow', () => {
   let videoPage: VideoRestorePage;
@@ -34,6 +34,9 @@ test.describe('Video Restore Flow', () => {
     // empty localStorage (sv_onboarding_seen_v2), so the modal would show
     // on every test and intercept all pointer events.
     await videoPage.goto();
+    // ≤1100px（tablet/mobile）参数侧栏默认收成抽屉。默认保持收起：
+    // 抽屉展开时遮罩会拦住画布点击（批量/上传/CTA 用例），只有真要操作侧栏控件的
+    // 用例才在用例内部调 openParamsDrawerIfCollapsed() 显式展开。
     // Dismiss the first-run onboarding modal: a fresh Playwright context has
     // empty localStorage (sv_onboarding_seen_v2), so the modal would show
     // on every test and intercept all pointer events.
@@ -79,8 +82,17 @@ test.describe('Video Restore Flow', () => {
       // Step 2: Start the restore process
       await videoPage.btnStartRestore.click();
 
-      // Step 3: Result card with video should become visible
+      // Step 3: Result card with video compare should become visible (B1/B19)
       await expect(videoPage.resultCard).toBeVisible({ timeout: 15000 });
+      // 恢复后视频默认进入「修复前 / 修复后」对比查看器，两侧源自不同端点
+      await expect(page.locator('#videoCompareCard')).toBeVisible({ timeout: 15000 });
+      const beforeSrc = await page.locator('#videoCompareBefore').getAttribute('src');
+      const afterSrc = await page.locator('#videoCompareAfterImg').getAttribute('src');
+      expect(beforeSrc).toContain('/api/restore/test-task-001/input');
+      expect(afterSrc).toContain('/api/restore/test-task-001/download');
+      expect(beforeSrc).not.toBe(afterSrc);
+      // 切换对比模式 → 单视频查看器可见
+      await page.locator('#btnCanvasCompare').click();
       await expect(videoPage.resultVideo).toBeVisible();
 
       // Step 4: Download button available
@@ -178,6 +190,8 @@ test.describe('Video Restore Flow', () => {
       await page.route('**/api/ui/restore-preferences*', (route) => route.fulfill(emptyPrefs));
       await page.route('**/api/ui/preferences*', (route) => route.fulfill(emptyPrefs));
       await videoPage.goto();
+      // 本组用例都要操作侧栏参数控件，先展开抽屉（桌面宽度下是 no-op）
+      await openParamsDrawerIfCollapsed(page);
     });
 
     test('setting resolution to minimum (360) is accepted', async ({ page }) => {

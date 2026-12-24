@@ -9,7 +9,8 @@
     "history": "履歴",
     "system": "システム状態",
     "settings": "概要",
-    "downloads": "ダウンロード"
+    "downloads": "ダウンロード",
+    "tasks": "タスクセンター"
   },
   "home": {
     "hero_title": "すべてのフレームに、",
@@ -80,7 +81,8 @@
     "kbd_left_click": "左クリック",
     "kbd_double_click": "ダブルクリック",
     "kbd_space": "スペース",
-    "switch_font": "見出しフォント切替"
+    "switch_font": "見出しフォント切替",
+    "copy": "コピー"
   },
   "video": {
     "title": "動画修復",
@@ -321,7 +323,7 @@
     "cancel_batch_task": "一括タスクをキャンセル",
     "cancel_batch_confirm": "現在の一括修復タスクをキャンセルしてもよろしいですか？処理済みの進捗は失われます。",
     "batch_task_cancelled": "一括タスクはキャンセルされました",
-    "no_files_found": "処理可能なファイルが見つかりません",
+    "no_files_found": "処理可能なファイルが見つかりません：フォルダーパスと対応形式を確認してください。アクセス権がない場合は先に「許可ディレクトリの追加」で登録してから再スキャンしてください",
     "replace": "差し替え",
     "allow_dirs_title": "許可ディレクトリの管理",
     "allow_dirs_loading": "許可ディレクトリを読み込み中…",
@@ -403,7 +405,31 @@
     "agreement_confirm": "同意して開始",
     "save_default_label": "デフォルトとして保存",
     "reset_default_label": "デフォルトに戻す",
-    "apply_recommend_label": "推奨設定を適用"
+    "apply_recommend_label": "推奨設定を適用",
+    "compare_needs_source": "前後比較には元素材のエンドポイントが必要で、現在は利用できません",
+    "progress_parse_error": "進捗データの解析に失敗しました。接続を維持して受信を続けます",
+    "refresh_loses_progress": "ページを再読み込みまたは閉じると、現在のタスクの進捗が失われます",
+    "task_not_found": "タスクは存在しないか、期限切れです",
+    "task_running": "修復タスクが既に実行中です",
+    "task_stuck": "タスクが停止したようです。再度開始してください",
+    "upload_stage": "アップロード中",
+    "upload_progress": "{done} / {total} MB · {speed} MB/s",
+    "file_too_large": "ファイルがアップロード上限（最大 {size}MB）を超えています。圧縮するか、バッチモードでパス指定してください",
+    "batch_poll_failed": "バッチ進捗の取得に {count} 回連続で失敗したため、自動更新を停止しました（ページを再読み込みして結果を確認してください）",
+    "reset_confirm_title": "既定値に戻す",
+    "reset_confirm_msg": "すべてのパラメータを既定値に戻しますか？",
+    "preset_name_title": "プリセット名",
+    "preset_name_default": "プリセット {n}",
+    "vram_preflight_title": "VRAM 不足のリスクが高いです",
+    "vram_preflight_msg": "現在の設定では約 {est} GB の VRAM が必要ですが、利用可能なのは約 {avail} GB です。失敗する可能性があります。",
+    "vram_preflight_apply": "推奨設定を適用して続行",
+    "vram_preflight_keep": "現在の設定のまま続行",
+    "batch_results": "バッチ結果",
+    "batch_result_open": "ビフォーアフター比較",
+    "adv_desc_dit": "調整の目安：モデル・精度・ブロック交換はここで変更します。高画質化やVRAM不足時はFP8化やblock swap拡大を検討し、それ以外は推奨既定値を維持します。",
+    "adv_desc_vae": "調整の目安：VAEエンコード/デコードとタイルサイズ。高解像度の大きな画像でOOMする場合はタイルを縮小し、VRAMに余裕があれば拡大して継ぎ目と処理時間を削減します。",
+    "adv_desc_upscaler": "調整の目安：拡大方式と最大出力サイズ。拡大挙動を変えたい時に調整します。VRAMが厳しい場合は中間テンソルの肥大を防ぐためmax resolution上限を維持してください。",
+    "gpu_help_msg": "① NVIDIA製独立GPUが搭載されているか確認します。② NVIDIA公式サイトから最新のGame Ready / Studioドライバーを導入してPCを再起動します。③ nvidia-smiでGPUが認識されることを確認後、本サービスを再起動するか「再検出」をクリックします。"
   },
   "history": {
     "title": "履歴",
@@ -415,7 +441,7 @@
     "no_records": "記録なし",
     "no_records_desc": "修復タスクが完了すると自動的にここに記録されます",
     "load_failed": "読み込み失敗",
-    "clear_confirm": "すべての履歴を消去してもよろしいですか？この操作は元に戻せません。",
+    "clear_confirm": "記録はゴミ箱に移動します（ゴミ箱から復元できます）。出力ファイルは保持されます。続行しますか？",
     "cleared": "履歴を消去しました",
     "clear_failed": "消去に失敗しました",
     "all_types": "すべてのタイプ",
@@ -450,7 +476,39 @@
     "stat_total_output": "累計出力サイズ",
     "stat_avg_time": "平均タスク時間",
     "clear_include_completed": "完了レコードも一緒に消去",
-    "records": "件"
+    "records": "件",
+    "delete_confirm": "この記録を削除しますか？",
+    "delete_confirm_msg": "この記録を削除してもよろしいですか？",
+    "delete_confirm_title": "記録を削除",
+    "delete_failed": "削除に失敗しました",
+    "record_deleted": "記録が削除されました",
+    "scope": "表示範囲",
+    "scope_active": "履歴",
+    "scope_recycle": "ゴミ箱",
+    "recycled": "ゴミ箱に移動済み",
+    "restore": "復元",
+    "restored": "復元しました",
+    "restore_failed": "復元に失敗しました",
+    "purge": "完全に削除",
+    "purge_confirm_title": "完全に削除",
+    "purge_confirm_msg": "記録と出力ファイルは即座に削除され、復元できません。続行しますか？",
+    "purge_old": "30 日より前のゴミ箱の項目を完全に削除",
+    "purge_old_confirm": "30 日より前の記録と出力ファイルを完全に削除します。復元できません。続行しますか？",
+    "purged": "完全に削除しました",
+    "purge_failed": "完全削除に失敗しました",
+    "recycle_empty": "ゴミ箱は空です",
+    "recycle_empty_desc": "削除した記録はまずゴミ箱に入り、ここから復元できます。期限切れの項目は自動的に削除されます。",
+    "sort": "並び替え",
+    "sort_newest": "新しい順",
+    "sort_oldest": "古い順",
+    "sort_slowest": "処理時間が長い順",
+    "select_all": "すべて選択",
+    "select_row": "この記録を選択",
+    "delete_selected": "選択を削除",
+    "delete_selected_confirm_title": "選択した記録を削除しますか？",
+    "delete_selected_confirm_msg": "{n} 件の記録をごみ箱へ移動します（復元可能）。出力ファイルは保持されます。",
+    "batch_deleted": "{n} 件の記録を削除しました（ごみ箱から復元できます）",
+    "batch_delete_failed": "一括削除に失敗しました"
   },
   "system": {
     "title": "システム状態",
@@ -502,7 +560,9 @@
     "vram_frames": "フレーム数（画像=1）",
     "vram_tile_size": "タイルサイズ",
     "vram_estimate_btn": "見積もる & 推奨",
-    "vram_estimating": "計算中..."
+    "vram_estimating": "計算中...",
+    "notice": "システム通知",
+    "reconnected": "再接続しました"
   },
   "settings": {
     "title": "概要",
@@ -618,7 +678,18 @@
     "social_zhihu": "Zhihu",
     "model_management": "モデル",
     "vram_col_model": "モデル",
-    "vram_quant_note": "量子化重み（INT8-ConvRot / MXFP8 / NVFP4）はロード時に FP16 へ逆量子化して計算するため、VRAM 使用量は FP16 と同じです。利点はダウンロード容量の削減であり、VRAM 削減ではありません。"
+    "vram_quant_note": "量子化重み（INT8-ConvRot / MXFP8 / NVFP4）はロード時に FP16 へ逆量子化して計算するため、VRAM 使用量は FP16 と同じです。利点はダウンロード容量の削減であり、VRAM 削減ではありません。",
+    "desktop_section": "デスクトップアプリ",
+    "desktop_close_to_tray": "ウィンドウを閉じたらトレイに最小化",
+    "desktop_close_to_tray_hint": "有効にすると右上の X はトレイへ隠すだけになります。終了はトレイメニューの「終了」から行ってください。",
+    "desktop_notification_sound": "タスク完了時に通知音を鳴らす",
+    "desktop_auto_check_update": "起動時に更新を自動確認",
+    "desktop_actions": "その他の操作",
+    "desktop_open_logs": "ログフォルダを開く",
+    "desktop_check_update": "更新を確認",
+    "desktop_saved": "設定を保存しました",
+    "desktop_save_failed": "保存に失敗しました",
+    "desktop_checking": "更新を確認しています…"
   },
   "status": {
     "gpu_detecting": "GPU を検出中...",
@@ -649,7 +720,8 @@
     "double_res_tip": "オン時はアップロード後、解像度とタイルパラメータを短辺×2で自動設定します。手動入力は無視されます",
     "double_res_hint_default": "画像または動画アップロード後、解像度は短辺×2で自動計算されます（このモードでは手動編集無効）",
     "double_res_applied": "解像度とタイルパラメータを短辺×2で自動設定しました",
-    "initializing": "初期化中"
+    "initializing": "初期化中",
+    "model_error": "エラー"
   },
   "downloads": {
     "title": "ダウンロード管理",
@@ -688,6 +760,92 @@
   "license": {
     "updated": "ライセンスが更新されました。",
     "view": "ライセンスを見る",
-    "accept": "同意する"
+    "accept": "同意する",
+    "accept_failed": "ライセンスの同意に失敗しました。再試行してください"
+  },
+  "error": {
+    "400": "リクエストパラメータが無効です",
+    "401": "先にログインしてください",
+    "403": "権限がありません",
+    "404": "リソースが見つかりません",
+    "408": "リクエストがタイムアウトしました。再試行してください",
+    "409": "操作が競合しています。更新して再試行してください",
+    "422": "データ形式が無効です",
+    "429": "リクエストが多すぎます。しばらく待ってから再試行してください",
+    "500": "サーバー内部エラー。しばらく待ってから再試行してください",
+    "502": "サービスが一時的に利用できません",
+    "503": "サービスがメンテナンス中です",
+    "504": "リクエストがタイムアウトしました。再試行してください",
+    "action_retry": "再試行",
+    "default": "リクエストに失敗しました",
+    "network_error": "ネットワークエラー",
+    "request_failed": "リクエストに失敗しました",
+    "send_failed": "リクエストの送信に失敗しました",
+    "action_apply_recommend": "推奨設定を適用",
+    "action_manage_allowlist": "許可フォルダを管理",
+    "action_use_batch": "バッチモードに切り替え",
+    "action_open_downloads": "ダウンロード管理へ"
+  },
+  "dir": {
+    "empty": "空のディレクトリ",
+    "enter_path": "パスを入力してください",
+    "error": "読み込みに失敗しました",
+    "loading": "読み込み中...",
+    "open_failed": "開けませんでした",
+    "opened": "ファイルエクスプローラーで開きました"
+  },
+  "form": {
+    "min_value": "最小値は {min} です",
+    "max_value": "最大値は {max} です"
+  },
+  "locale": {
+    "switched": "言語が切り替わりました",
+    "switch_failed": "言語の切り替えに失敗しました"
+  },
+  "task": {
+    "canceled": "タスクがキャンセルされました",
+    "cancel_failed": "キャンセルに失敗しました"
+  },
+  "time": {
+    "day": "日",
+    "hour": "時間",
+    "minute": "分",
+    "second": "秒"
+  },
+  "desktop": {
+    "update_title": "SeedVR2 アップデート",
+    "update_current": "現在のバージョン",
+    "update_latest": "最新バージョン",
+    "update_size": "パッケージサイズ",
+    "update_changelog": "変更履歴",
+    "update_no_changelog": "（変更履歴なし）",
+    "update_up_to_date": "最新バージョンです。",
+    "update_later": "後で通知",
+    "update_now": "今すぐ更新",
+    "update_finish": "完了",
+    "update_preparing": "ダウンロードを準備中…",
+    "update_do_not_close": "このウィンドウを閉じないでください…",
+    "update_failed": "更新に失敗しました（自動的にロールバックされ、アプリは影響を受けません）",
+    "update_installing": "アプリを終了し、インストーラーが更新を完了して再起動します。",
+    "update_done": "SeedVR2 の更新が完了しました",
+    "update_done_desc": "最新バージョンに更新されました",
+    "update_check_failed": "更新の確認に失敗しました",
+    "update_check_hint": "ヒント：更新サーバー（GitHub）に接続できません。ネットワークまたはプロキシ設定を確認して再試行してください。",
+    "update_available": "新しいバージョンがあります",
+    "update_state_failed": "バージョン情報を取得できません",
+    "update_phase_download": "ダウンロード中",
+    "update_phase_verify": "検証中",
+    "update_phase_extract": "展開中",
+    "update_phase_swap": "入れ替え中",
+    "update_phase_restart": "再起動中"
+  },
+  "help": {
+    "title": "キーボードショートカット",
+    "nav": "各ページへ移動（ホーム / 修復 / 履歴 / 情報 / ダウンロード / システム状態）",
+    "submit": "現在の修復タスクを送信（ファイル選択済みでボタンが有効な場合）",
+    "escape": "実行中のタスクをキャンセル / ダイアログとドロワーを閉じる",
+    "viewer": "比較・プレビュー表示：矢印キーで移動、± でズーム、F でフィット、0 で実寸、H/V で比較方向を切替",
+    "play": "比較ビューア：再生 / 一時停止",
+    "help": "このヘルプの表示 / 非表示"
   }
 }

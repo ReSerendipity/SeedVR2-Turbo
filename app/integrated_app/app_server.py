@@ -59,6 +59,7 @@ from app.integrated_app.middleware.request_id import RequestIDLogFilter, Request
 from app.integrated_app.middleware.security_headers import SecurityHeadersMiddleware  # noqa: E402
 from app.integrated_app.middleware.tracing import TraceLogFilter, TracingMiddleware  # noqa: E402
 from app.integrated_app.middleware_extra import (  # noqa: E402
+    StaticGZipMiddleware,
     V1AliasMiddleware,
     VersionedStaticFiles,
 )
@@ -409,6 +410,11 @@ def create_app(config: dict | None = None) -> FastAPI:
     # W3C traceparent 传播（P3-8，LIFO 最先执行：完整覆盖全部中间件与 handler 的日志上下文）
     app.add_middleware(TracingMiddleware)
 
+    # 静态资源 gzip（仅 /static/ 下的 CSS/JS/JSON/SVG，不触碰 HTML/API/SSE）：
+    # 必须注册在 SecurityHeadersMiddleware 之前（LIFO 下更靠内），
+    # 以保持「安全响应头中间件最后注册 = 最外层」的既有不变量。
+    app.add_middleware(StaticGZipMiddleware)
+
     # 安全响应头中间件（M-02）：最外层，确保全部响应（含 401/403/429）携带 CSP 等安全头。
     # 必须最后注册（Starlette add_middleware 为 LIFO，最后添加 = 最先执行 / 响应最后装配）。
     app.add_middleware(SecurityHeadersMiddleware, config=config)
@@ -416,7 +422,7 @@ def create_app(config: dict | None = None) -> FastAPI:
     try:
         from pathlib import Path
 
-        from .family_licensing import register_license_routes
+        from app.integrated_app.family_licensing import register_license_routes
 
         _license_root = Path(PROJECT_ROOT)
         register_license_routes(app, _license_root, _license_root / "data" / "licenses")

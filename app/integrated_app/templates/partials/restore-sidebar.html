@@ -1,0 +1,285 @@
+{# partials/restore-sidebar.html — 参数侧栏（#paramsSidebar）与抽屉遮罩（#paramsBackdrop）（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+<aside class="sv-param-sidebar sv2-sidebar" id="paramsSidebar">
+        <div class="sv2-sidebar-scroll">
+        <div class="sv-param-sidebar-row">
+            <div class="sv-param-sidebar-title">{{ t('restore.param_config') }}</div>
+            <button type="button" class="sv-param-collapse-btn" id="btnToggleParams"
+                    aria-label="{{ t('restore.collapse_params') }}" title="{{ t('restore.collapse_params') }}">
+                <i class="bi bi-chevron-double-left" id="paramCollapseIcon"></i>
+            </button>
+        </div>
+
+        <!-- 参数方案预设：保存/切换/删除整套参数 -->
+        <div class="sv2-presets">
+            <select class="select sv2-preset-select" id="presetSelect" aria-label="{{ t('restore.preset_aria') }}">
+                <option value="">{{ t('restore.preset_placeholder') }}</option>
+            </select>
+            <button type="button" class="sv2-tb-btn sv2-ico" id="btnPresetSave" title="{{ t('restore.preset_save_tip') }}"><i class="bi bi-plus-lg"></i></button>
+            <button type="button" class="sv2-tb-btn sv2-ico" id="btnPresetDelete" title="{{ t('restore.preset_delete_tip') }}" disabled><i class="bi bi-trash"></i></button>
+        </div>
+
+        <!-- 默认设置按钮组 -->
+        <div class="sv2-presets sv2-presets-defaults">
+            <button type="button" class="sv-btn sv-btn-secondary sv-btn-sm sv-w-100" id="btnSaveAsDefault" title="{{ t('restore.save_default_tip') }}">
+                <i class="bi bi-save"></i> {{ t('restore.save_default_label') }}
+            </button>
+            <button type="button" class="sv-btn sv-btn-outline sv-btn-sm sv-w-100 sv-mt-2" id="btnResetToDefault" title="{{ t('restore.reset_default_tip') }}">
+                <i class="bi bi-arrow-counterclockwise"></i> {{ t('restore.reset_default_label') }}
+            </button>
+        </div>
+
+        <div class="sv-param-section-title">{{ t('restore.basic_params') }}</div>
+
+        <div class="sv-param-group">
+            <label class="sv-param-label" for="ditModel">{{ t('video.model') }}
+                <span class="sv-param-help" data-tooltip="{{ t('restore.tip_model') }}"><i class="bi bi-info-circle"></i></span>
+            </label>
+            <select class="sv-param-select" id="ditModel" name="dit_model">
+                <option value="3b_fp16" selected>3B FP16</option>
+                <option value="3b_fp8">3B FP8</option>
+                <option value="3b_int8_convrot">3B INT8-ConvRot</option>
+                <option value="3b_mxfp8">3B MXFP8</option>
+                <option value="3b_nvfp4">3B NVFP4</option>
+                <option value="7b_fp16">7B FP16</option>
+                <option value="7b_fp8">7B FP8</option>
+                <option value="7b_int8_convrot">7B INT8-ConvRot</option>
+                <option value="7b_mxfp8">7B MXFP8</option>
+                <option value="7b_nvfp4">7B NVFP4</option>
+                <option value="7b_sharp_fp16">7B-Sharp FP16</option>
+                <option value="7b_sharp_int8_convrot">7B-Sharp INT8-ConvRot</option>
+                <option value="7b_sharp_mxfp8">7B-Sharp MXFP8</option>
+                <option value="7b_sharp_nvfp4">7B-Sharp NVFP4</option>
+            </select>
+        </div>
+        <div class="sv-param-group">
+            <label class="sv-param-label" for="resolution">{{ t('restore.resolution') }}
+                <span class="sv-param-help" data-tooltip="{{ t('restore.tip_resolution') }}"><i class="bi bi-info-circle"></i></span>
+                <label class="sv-res-auto-toggle" title="{{ t('status.double_res_tip') }}">
+                    <input type="checkbox" id="doubleResToggle" name="double_res" value="true" checked>
+                    <span class="sv-res-auto-track"><span class="sv-res-auto-thumb"></span></span>
+                    <span class="sv-res-auto-label">{{ t('status.double_res') }}</span>
+                </label>
+            </label>
+            <input type="number" class="sv-param-input" id="resolution" name="resolution" value="960" min="1">
+            <div class="sv-res-hint" id="resolutionHint">{{ t('status.double_res_hint_default') }}</div>
+        </div>
+        <div class="sv-param-group">
+            <label class="sv-param-label" for="outputFormat">
+                {{ t('video.output_format') }}
+                <span class="sv-param-help" data-tooltip="{{ t('restore.tip_output_format') }}">
+                    <i class="bi bi-info-circle"></i>
+                </span>
+            </label>
+            <select class="sv-param-select" id="outputFormat" name="output_format">
+                <option value="" selected>{{ t('restore.fmt_default') }}</option>
+                <option value="png">{{ t('restore.fmt_png') }}</option>
+                <option value="jpg">{{ t('restore.fmt_jpg') }}</option>
+                <option value="webp">{{ t('restore.fmt_webp') }}</option>
+                <option value="bmp">{{ t('restore.fmt_bmp') }}</option>
+                <option value="tiff">{{ t('restore.fmt_tiff') }}</option>
+            </select>
+        </div>
+        <div class="sv-param-group">
+            <label class="sv-param-label" for="vaeModel">{{ t('video.vae_model') }}</label>
+            <select class="sv-param-select" id="vaeModel" name="vae_model">
+                <option value="ema_vae_fp16" selected>EMA VAE FP16</option>
+                <option value="ema_vae_fp8">EMA VAE FP8</option>
+            </select>
+        </div>
+        <div class="sv-param-group">
+            <label class="sv-param-label" for="blocksToSwap">{{ t('video.blocks_to_swap') }}
+                <span class="sv-param-help" data-tooltip="{{ t('restore.tip_blockswap') }}"><i class="bi bi-info-circle"></i></span>
+            </label>
+            <input type="number" class="sv-param-input" id="blocksToSwap" name="blocks_to_swap" value="32" min="0" max="36">
+        </div>
+        <div class="sv-param-group">
+            <label class="sv-param-check" data-tooltip="{{ t('restore.tip_force_reload') }}">
+                <input type="checkbox" name="force_reload_dit">
+                <span><i class="bi bi-arrow-clockwise"></i> {{ t('video.force_reload_dit') }} <i class="bi bi-info-circle"></i></span>
+            </label>
+        </div>
+        <input type="hidden" name="seed" value="1373201197">
+
+        <button type="button" class="sv-advanced-toggle" id="advToggle" aria-expanded="false" aria-controls="advParams">
+            {{ t('video.advanced_settings') }}
+            <span class="arrow"><i class="bi bi-chevron-right"></i></span>
+        </button>
+
+        <div class="sv-advanced-params" id="advParams">
+            <div class="sv-adv-intro">{{ t('restore.adv_intro') }}</div>
+            <div class="sv-adv-section">
+                <div class="sv-adv-section-title">{{ t('video.node_dit') }}</div>
+                <div class="sv-adv-section-desc">{{ t('restore.adv_desc_dit') }}</div>
+                <input type="hidden" name="attention_mode" value="sdpa">
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="maxResolution">{{ t('restore.max_resolution') }} (0=∞) <span class="sv-param-help" data-tooltip="{{ t('restore.tip_max_resolution') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="maxResolution" name="max_resolution" value="0" min="0">
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="colorCorrection">{{ t('video.color_correction') }}
+                        <span class="sv-param-help" data-tooltip="{{ t('restore.tip_color_correction') }}"><i class="bi bi-info-circle"></i></span>
+                    </label>
+                    <select class="sv-param-select" id="colorCorrection" name="color_correction">
+                        <option value="lab" selected>LAB</option>
+                        <option value="none">{{ t('video.none') }}</option>
+                    </select>
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="batchSize">{{ t('video.batch_size') }} <span class="sv-param-help" data-tooltip="{{ t('restore.tip_batch_size') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="batchSize" name="batch_size" value="5" min="1" step="4" data-rule-4n1>
+                </div>
+                <div class="sv-adv-locked-group">
+                    <div class="sv-adv-locked-header">{{ t('restore.optimized_params') }}</div>
+                    <div class="sv-param-group">
+                        <label class="sv-param-check" data-tooltip="{{ t('restore.tip_swap_io') }}">
+                            <input type="checkbox" name="swap_io_components" checked disabled>
+                            <input type="hidden" name="swap_io_components" value="true">
+                            <span>{{ t('video.swap_io_components') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                        </label>
+                    </div>
+                    <input type="hidden" name="dit_cache_model" value="true">
+                </div>
+                <div class="sv-param-group">
+                    {# 编译开关走 /api/system/settings（加载期生效），故意不带 name：
+                       混进修复表单会被 collectParams() 当推理参数提交，再被 extra="ignore" 静默丢掉 #}
+                    <label class="sv-param-check" data-tooltip="{{ t('restore.tip_compile_dit') }}">
+                        <input type="checkbox" id="compileDit">
+                        <span>{{ t('restore.compile_dit') }} <i class="bi bi-info-circle"></i></span>
+                    </label>
+                    <div id="compileHint" class="sv-text-xs sv-text-muted" hidden></div>
+                </div>
+            </div>
+
+            <div class="sv-adv-section">
+                <div class="sv-adv-section-title">{{ t('video.node_vae') }}</div>
+                <div class="sv-adv-section-desc">{{ t('restore.adv_desc_vae') }}</div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="encodeTileSize">{{ t('video.encode_tile_size') }} <span class="sv-param-help" data-tooltip="{{ t('restore.tip_encode_tile_size') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="encodeTileSize" name="encode_tile_size" value="1024" min="64">
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="encodeTileOverlap">{{ t('video.encode_tile_overlap') }} <span class="sv-param-help" data-tooltip="{{ t('restore.tip_encode_tile_overlap') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="encodeTileOverlap" name="encode_tile_overlap" value="512" min="0">
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="decodeTileSize">{{ t('video.decode_tile_size') }} <span class="sv-param-help" data-tooltip="{{ t('restore.tip_decode_tile_size') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="decodeTileSize" name="decode_tile_size" value="1024" min="64">
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-label" for="decodeTileOverlap">{{ t('video.decode_tile_overlap') }} <span class="sv-param-help" data-tooltip="{{ t('restore.tip_decode_tile_overlap') }}"><i class="bi bi-info-circle"></i></span></label>
+                    <input type="number" class="sv-param-input" id="decodeTileOverlap" name="decode_tile_overlap" value="512" min="0">
+                </div>
+                <div class="sv-adv-locked-group">
+                    <div class="sv-adv-locked-header">{{ t('restore.optimized_params') }}
+                        <span id="vaeTilingTierHint" class="sv-text-xs sv-text-muted sv2-vae-tier-hint"></span>
+                    </div>
+                    <div class="sv-param-group sv-param-checks-row">
+                        <label class="sv-param-check" data-tooltip="{{ t('restore.tip_tiled_encode') }}">
+                            <input type="checkbox" name="encode_tiled" checked disabled>
+                            <input type="hidden" name="encode_tiled" value="true">
+                            <span>{{ t('video.encode_tiled') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                        </label>
+                        <label class="sv-param-check" data-tooltip="{{ t('restore.tip_tiled_decode') }}">
+                            <input type="checkbox" name="decode_tiled" checked disabled>
+                            <input type="hidden" name="decode_tiled" value="true">
+                            <span>{{ t('video.decode_tiled') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                        </label>
+                        <label class="sv-param-check" data-tooltip="{{ t('restore.tip_tile_debug') }}">
+                            <input type="checkbox" name="tile_debug" value="true" disabled>
+                            <input type="hidden" name="tile_debug" value="false">
+                            <span>{{ t('video.tile_debug') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                        </label>
+                    </div>
+                    <div class="sv-param-group">
+                        <input type="hidden" name="vae_cache_model" value="true">
+                    </div>
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-check" data-tooltip="{{ t('restore.tip_compile_vae') }}">
+                        <input type="checkbox" id="compileVae">
+                        <span>{{ t('restore.compile_vae') }} <i class="bi bi-info-circle"></i></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="sv-adv-section">
+                <div class="sv-adv-section-title">{{ t('video.node_upscaler') }}</div>
+                <div class="sv-adv-section-desc">{{ t('restore.adv_desc_upscaler') }}</div>
+                <div class="sv-adv-locked-group">
+                    <div class="sv-adv-locked-header">{{ t('restore.optimized_params') }}</div>
+                    <div class="sv-param-group">
+                        <label class="sv-param-check" data-tooltip="{{ t('restore.tip_uniform_batch') }}">
+                            <input type="checkbox" name="uniform_batch_size" checked disabled>
+                            <input type="hidden" name="uniform_batch_size" value="true">
+                            <span>{{ t('video.uniform_batch_size') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="sv-param-group">
+                    <input type="hidden" name="temporal_overlap" value="0">
+                </div>
+                <div class="sv-param-group">
+                    <input type="hidden" name="prepend_frames" value="0">
+                </div>
+                <div class="sv-param-group">
+                    <input type="hidden" name="input_noise_scale" value="0.0">
+                </div>
+                <div class="sv-param-group">
+                    <input type="hidden" name="latent_noise_scale" value="0.0">
+                </div>
+                <div class="sv-param-group">
+                    <label class="sv-param-check" data-tooltip="{{ t('restore.tip_debug_mode') }}">
+                        <input type="checkbox" name="enable_debug" disabled>
+                        <input type="hidden" name="enable_debug" value="false">
+                        <span>{{ t('video.debug_mode') }} <i class="bi bi-lock-fill sv-text-xs sv-text-muted" title="{{ t('status.lock_hint_lock') }}" data-tooltip="{{ t('status.lock_hint_lock') }}" aria-label="{{ t('status.lock_hint_lock') }}"></i></span>
+                    </label>
+                </div>
+            </div>
+
+<input type="hidden" name="dit_device" value="cuda:0">
+            <input type="hidden" name="dit_offload_device" value="cpu">
+<input type="hidden" name="vae_device" value="cuda:0">
+            <input type="hidden" name="vae_offload_device" value="cpu">
+            <input type="hidden" name="offload_device" value="cpu">
+        </div>
+
+        <!-- VRAM 预检 & 参数推荐 -->
+        <div class="sv-param-group sv-vram-recommend" id="vramRecommendBox">
+            <button type="button" class="sv-btn sv-btn-outline sv-btn-sm sv-w-100" id="btnVramRecommend">
+                <i class="bi bi-speedometer2" aria-hidden="true"></i> {{ t('system.vram_tool_title') }}
+            </button>
+            <div id="vramRecommendResult" class="sv-mt-2 sv-hidden">
+                <div class="sv-vram-rec-item">
+                    <span class="sv-text-xs sv-text-muted">{{ t('restore.rec_precision') }}</span>
+                    <span class="sv-badge sv-badge-completed sv-text-xs" id="restoreRecPrecision">--</span>
+                </div>
+                <div class="sv-vram-rec-item">
+                    <span class="sv-text-xs sv-text-muted">{{ t('restore.rec_estimated') }}</span>
+                    <span class="sv-text-xs" id="restoreRecEstimated">--</span>
+                </div>
+                <div class="sv-vram-rec-item">
+                    <span class="sv-text-xs sv-text-muted">{{ t('restore.rec_risk') }}</span>
+                    <span class="sv-badge sv-text-xs" id="restoreRecRisk">--</span>
+                </div>
+                <button type="button" class="sv-btn sv-btn-primary sv-btn-xs sv-w-100 sv-mt-1" id="btnApplyRecommend">
+                    <i class="bi bi-magic"></i> {{ t('restore.apply_recommend_label') }}
+                </button>
+                <div id="restoreRecWarning" class="sv-alert sv-alert-warning sv-mt-1 sv-hidden">
+                    <small><i class="bi bi-exclamation-triangle"></i> <span id="restoreRecWarningText"></span></small>
+                </div>
+            </div>
+        </div>
+
+        </div>
+        <div class="sv-param-actions">
+            <button type="button" class="sv-btn sv-btn-primary" id="btnStartRestore" data-disabled-reason="{{ t('restore.please_select') }}">
+                <i class="bi bi-play-fill"></i> {{ t('restore.upload_and_restore') }}
+            </button>
+            <button type="button" class="sv-btn sv-btn-ghost sv-btn-sm" id="btnResetRestore">
+                <i class="bi bi-arrow-counterclockwise"></i> {{ t('common.reset') }}
+            </button>
+        </div>
+    </aside>
+    <!-- 参数抽屉遮罩（≤1100px 生效，点击关闭；桌面端 CSS 隐藏） -->
+    <button type="button" class="sv2-sb-backdrop" id="paramsBackdrop"
+            aria-label="{{ t('common.close') }}" tabindex="-1"></button>

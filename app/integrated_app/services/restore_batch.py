@@ -116,6 +116,26 @@ async def process_batch_background(
     failed = 0
     engine = model_registry.get_engine()
 
+    # D9：批量进度 SSE 事件推送（发布到 task_event_bus，按 batch_id 分片；
+    # 无订阅者时 publish 为 O(1) 早退，不影响既有轮询路径）
+    from app.integrated_app.services.task_events import task_event_bus
+
+    def _emit_progress() -> None:
+        snap = task_state_store.get_cached(batch_id) or {}
+        task_event_bus.publish(
+            batch_id,
+            {
+                "batch_id": batch_id,
+                "status": snap.get("status", "processing"),
+                "progress": snap.get("progress", 0),
+                "completed": snap.get("completed", 0),
+                "failed": snap.get("failed", 0),
+                "current_index": snap.get("current_index", -1),
+                "current_file": snap.get("current_file", ""),
+                "current_progress": snap.get("current_progress", 0),
+            },
+        )
+
     if engine is None:
         await task_state_store.update(
             batch_id,
@@ -208,6 +228,7 @@ async def process_batch_background(
             results.append(task_item)
         current_filename = os.path.basename(media_path)
         task_state_store.update_cached(batch_id, current_index=i, current_file=current_filename)
+        _emit_progress()
 
         last_error = None
         # P0-3：本文件的 OOM 降级事件记录（写入该文件历史记录 parameters）
@@ -297,6 +318,7 @@ async def process_batch_background(
                         )
                         # 定期把进度写 DB，保证批处理内长视频期间 updated_at 保持新鲜
                         db_persist(progress)
+                        _emit_progress()
 
                     engine.set_progress_callback(progress_callback)
                     # OOM 降级可能向 current_config 注入 blocks_to_swap；
@@ -503,14 +525,27 @@ async def process_batch_background(
 
         progress = round(((i + 1) / len(media_files)) * 100, 1)
         await task_state_store.update(batch_id, history_db, progress=progress)
+        _emit_progress()
 
     final_status = "cancelled" if task_queue.is_cancelled(batch_id) else "completed"
     final_cached = task_state_store.get_cached(batch_id) or {}
+    final_progress = 100.0 if final_status == "completed" else final_cached.get("progress", 0)
     await task_state_store.update(
         batch_id,
         history_db,
         status=final_status,
-        progress=100.0 if final_status == "completed" else final_cached.get("progress", 0),
+        progress=final_progress,
+    )
+    # D9：推送批量终态（缓存最终状态，迟到订阅者也能立即拿到）
+    task_event_bus.publish_final(
+        batch_id,
+        {
+            "batch_id": batch_id,
+            "status": final_status,
+            "progress": final_progress,
+            "completed": completed,
+            "failed": failed,
+        },
     )
 
     # 批量任务完成后清理 checkpoint

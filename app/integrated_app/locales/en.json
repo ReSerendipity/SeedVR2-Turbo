@@ -9,7 +9,8 @@
     "history": "History",
     "system": "System Status",
     "settings": "About",
-    "downloads": "Downloads"
+    "downloads": "Downloads",
+    "tasks": "Task Center"
   },
   "home": {
     "hero_title": "Every frame,",
@@ -80,7 +81,8 @@
     "kbd_left_click": "Left-drag",
     "kbd_double_click": "Double-click",
     "kbd_space": "Space",
-    "switch_font": "Switch heading font"
+    "switch_font": "Switch heading font",
+    "copy": "Copy"
   },
   "video": {
     "title": "Video Restoration",
@@ -322,7 +324,7 @@
     "cancel_batch_task": "Cancel Batch Task",
     "cancel_batch_confirm": "Are you sure you want to cancel the current batch restoration task? Processed progress will be lost.",
     "batch_task_cancelled": "Batch task cancelled",
-    "no_files_found": "No processable files found",
+    "no_files_found": "No processable files found: check the folder path and supported formats; if access is denied, add the folder under Allowed directories first",
     "replace": "Replace",
     "allow_dirs_title": "Allowed Directories",
     "allow_dirs_loading": "Loading allowed directories…",
@@ -403,7 +405,31 @@
     "agreement_confirm": "Agree and Start",
     "save_default_label": "Save as Defaults",
     "reset_default_label": "Reset to Defaults",
-    "apply_recommend_label": "Apply Recommendation"
+    "apply_recommend_label": "Apply Recommendation",
+    "compare_needs_source": "Before/after comparison requires the original source endpoint, which is currently unavailable",
+    "progress_parse_error": "Failed to parse progress data; connection kept alive",
+    "refresh_loses_progress": "Refreshing or closing the page will lose the current task progress",
+    "task_not_found": "The task no longer exists or has expired",
+    "task_running": "A restore task is already running",
+    "task_stuck": "The task seems stuck, please start it again",
+    "upload_stage": "Uploading",
+    "upload_progress": "{done} / {total} MB · {speed} MB/s",
+    "file_too_large": "File exceeds the upload limit ({size}MB). Compress it or use batch mode with a folder path.",
+    "batch_poll_failed": "Failed to fetch batch progress {count} times in a row; auto-refresh stopped (reload the page to check results).",
+    "reset_confirm_title": "Reset to defaults",
+    "reset_confirm_msg": "Reset all parameters to their default values?",
+    "preset_name_title": "Preset name",
+    "preset_name_default": "Preset {n}",
+    "vram_preflight_title": "High VRAM risk",
+    "vram_preflight_msg": "These settings need about {est} GB of VRAM but only {avail} GB is available, so the task may fail.",
+    "vram_preflight_apply": "Apply recommended settings and continue",
+    "vram_preflight_keep": "Continue with current settings",
+    "batch_results": "Batch results",
+    "batch_result_open": "Compare",
+    "adv_desc_dit": "When to change: model, precision and block swap live here. Switch to FP8 or raise block swap for higher quality or tight VRAM; keep recommended defaults otherwise.",
+    "adv_desc_vae": "When to change: VAE encode/decode and tile size. Lower tile size on OOM with large high-res inputs; raise it when VRAM allows to reduce seams and speed up.",
+    "adv_desc_upscaler": "When to change: upscale strategy and max output size. Adjust here when changing upscale behavior; keep max resolution capped on tight VRAM to avoid oversized intermediate tensors.",
+    "gpu_help_msg": "1) Confirm an NVIDIA discrete GPU is installed. 2) Install/update the Game Ready or Studio driver from nvidia.com and reboot. 3) Once nvidia-smi lists the GPU, restart this service or click Retry."
   },
   "history": {
     "title": "History",
@@ -415,7 +441,7 @@
     "no_records": "No records",
     "no_records_desc": "Completed restoration tasks will be recorded here automatically",
     "load_failed": "Load Failed",
-    "clear_confirm": "Are you sure you want to clear all history? This action cannot be undone.",
+    "clear_confirm": "Records will be moved to the trash (restorable from there); output files are kept. Continue?",
     "cleared": "History cleared",
     "clear_failed": "Clear failed",
     "all_types": "All Types",
@@ -450,7 +476,39 @@
     "stat_total_output": "Total Output Size",
     "stat_avg_time": "Avg Time per Task",
     "clear_include_completed": "Also clear completed records",
-    "records": "records"
+    "records": "records",
+    "delete_confirm": "Delete this record?",
+    "delete_confirm_msg": "Are you sure you want to delete this record?",
+    "delete_confirm_title": "Delete Record",
+    "delete_failed": "Delete failed",
+    "record_deleted": "Record deleted",
+    "scope": "View scope",
+    "scope_active": "History",
+    "scope_recycle": "Trash",
+    "recycled": "In trash",
+    "restore": "Restore",
+    "restored": "Restored",
+    "restore_failed": "Restore failed",
+    "purge": "Delete permanently",
+    "purge_confirm_title": "Delete permanently",
+    "purge_confirm_msg": "The record and its output files will be deleted immediately and cannot be recovered. Continue?",
+    "purge_old": "Permanently delete trash items older than 30 days",
+    "purge_old_confirm": "Records older than 30 days and their output files will be permanently deleted. Continue?",
+    "purged": "Permanently deleted",
+    "purge_failed": "Permanent deletion failed",
+    "recycle_empty": "Trash is empty",
+    "recycle_empty_desc": "Deleted records go to the trash first, where you can restore them. Expired items are cleaned up automatically.",
+    "sort": "Sort",
+    "sort_newest": "Newest first",
+    "sort_oldest": "Oldest first",
+    "sort_slowest": "Longest first",
+    "select_all": "Select all",
+    "select_row": "Select this record",
+    "delete_selected": "Delete selected",
+    "delete_selected_confirm_title": "Delete selected records?",
+    "delete_selected_confirm_msg": "{n} record(s) will be moved to the recycle bin (recoverable); output files are kept.",
+    "batch_deleted": "{n} record(s) deleted (recoverable from the recycle bin)",
+    "batch_delete_failed": "Batch delete failed"
   },
   "system": {
     "title": "System Status",
@@ -502,7 +560,9 @@
     "vram_frames": "Frames (image = 1)",
     "vram_tile_size": "Tile size",
     "vram_estimate_btn": "Estimate & recommend",
-    "vram_estimating": "Estimating..."
+    "vram_estimating": "Estimating...",
+    "notice": "System notice",
+    "reconnected": "Reconnected"
   },
   "settings": {
     "title": "About",
@@ -618,7 +678,18 @@
     "social_zhihu": "Zhihu",
     "model_management": "Model",
     "vram_col_model": "Model",
-    "vram_quant_note": "Quantised weights (INT8-ConvRot / MXFP8 / NVFP4) are dequantised to FP16 at load time, so their VRAM footprint matches FP16. Their benefit is a much smaller download, not lower VRAM."
+    "vram_quant_note": "Quantised weights (INT8-ConvRot / MXFP8 / NVFP4) are dequantised to FP16 at load time, so their VRAM footprint matches FP16. Their benefit is a much smaller download, not lower VRAM.",
+    "desktop_section": "Desktop app",
+    "desktop_close_to_tray": "Minimize to tray when closing the window",
+    "desktop_close_to_tray_hint": "When enabled, the X button only hides the window to the tray. Use the tray menu's Quit to exit.",
+    "desktop_notification_sound": "Play a sound when a task finishes",
+    "desktop_auto_check_update": "Check for updates on startup",
+    "desktop_actions": "Other actions",
+    "desktop_open_logs": "Open log folder",
+    "desktop_check_update": "Check for updates",
+    "desktop_saved": "Settings saved",
+    "desktop_save_failed": "Save failed",
+    "desktop_checking": "Checking for updates…"
   },
   "status": {
     "gpu_detecting": "Detecting GPU...",
@@ -649,7 +720,8 @@
     "double_res_tip": "When on, resolution and tile parameters are auto-set to short-edge × 2 after upload; manual input is ignored",
     "double_res_hint_default": "After uploading an image or video, resolution will be auto-computed as short-edge × 2 (manual edit disabled in this mode)",
     "double_res_applied": "Resolution and tile parameters auto-filled at short-edge × 2",
-    "initializing": "Initializing"
+    "initializing": "Initializing",
+    "model_error": "Error"
   },
   "downloads": {
     "title": "Downloads",
@@ -688,6 +760,92 @@
   "license": {
     "updated": "License updated.",
     "view": "View license",
-    "accept": "Accept"
+    "accept": "Accept",
+    "accept_failed": "Failed to accept the license, please retry"
+  },
+  "error": {
+    "400": "Invalid request parameters",
+    "401": "Please log in first",
+    "403": "Permission denied",
+    "404": "Resource not found",
+    "408": "Request timeout, please retry",
+    "409": "Conflict, please refresh and retry",
+    "422": "Invalid data format",
+    "429": "Too many requests, please try later",
+    "500": "Internal server error, please try later",
+    "502": "Service temporarily unavailable",
+    "503": "Service under maintenance",
+    "504": "Request timeout, please retry",
+    "action_retry": "Retry",
+    "default": "Request failed",
+    "network_error": "Network error",
+    "request_failed": "Request failed",
+    "send_failed": "Send request failed",
+    "action_apply_recommend": "Apply recommended settings",
+    "action_manage_allowlist": "Manage allowed folders",
+    "action_use_batch": "Switch to batch mode",
+    "action_open_downloads": "Go to Downloads"
+  },
+  "dir": {
+    "empty": "Empty directory",
+    "enter_path": "Please enter a path",
+    "error": "Error loading directory",
+    "loading": "Loading...",
+    "open_failed": "Failed to open",
+    "opened": "Opened in file explorer"
+  },
+  "form": {
+    "min_value": "Minimum value is {min}",
+    "max_value": "Maximum value is {max}"
+  },
+  "locale": {
+    "switched": "Language switched",
+    "switch_failed": "Language switch failed"
+  },
+  "task": {
+    "canceled": "Task canceled",
+    "cancel_failed": "Cancel failed"
+  },
+  "time": {
+    "day": "d",
+    "hour": "h",
+    "minute": "m",
+    "second": "s"
+  },
+  "desktop": {
+    "update_title": "SeedVR2 Update",
+    "update_current": "Current version",
+    "update_latest": "Latest version",
+    "update_size": "Package size",
+    "update_changelog": "Changelog",
+    "update_no_changelog": "(no changelog)",
+    "update_up_to_date": "You are on the latest version.",
+    "update_later": "Remind me later",
+    "update_now": "Update now",
+    "update_finish": "Done",
+    "update_preparing": "Preparing download…",
+    "update_do_not_close": "Please keep this window open…",
+    "update_failed": "Update failed (rolled back automatically; the app is unaffected)",
+    "update_installing": "The app will close and the installer will finish the update and restart it.",
+    "update_done": "SeedVR2 update complete",
+    "update_done_desc": "The app has been updated to the latest version",
+    "update_check_failed": "Update check failed",
+    "update_check_hint": "Hint: cannot reach the update server (GitHub). Check your network or proxy settings and retry.",
+    "update_available": "New version available",
+    "update_state_failed": "Unable to read version information",
+    "update_phase_download": "Downloading",
+    "update_phase_verify": "Verifying",
+    "update_phase_extract": "Extracting",
+    "update_phase_swap": "Swapping files",
+    "update_phase_restart": "Restarting"
+  },
+  "help": {
+    "title": "Keyboard shortcuts",
+    "nav": "Jump to a page (Home / Restore / History / About / Downloads / System status)",
+    "submit": "Submit the current restore task (file selected and button enabled)",
+    "escape": "Cancel the running task / close dialogs and drawer",
+    "viewer": "Compare & preview viewer: arrow keys pan, ± zoom, F fit, 0 actual pixels, H/V switch compare direction",
+    "play": "Compare viewer: play / pause",
+    "help": "Open / close this help"
   }
 }

@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""修复前素材低码率代理（B19 / P0-1 长期方案）。
+
+背景：``data/uploads/`` 原始上传按 ``uploads_max_age_days``（默认 7 天）清理，
+导致历史记录里的「修复前」素材在多数旧任务上 404，视频前后对比没有 before 源。
+本模块在任务提交时尽力生成一份**与原始上传清理解耦**的低码率/缩略代理，
+存放在 ``data/proxies/``（独立于 uploads 与 outputs），供 ``GET /api/restore/{id}/input``
+优先命中；代理按 ``outputs_max_age_days`` 单独判龄清理，避免无限增长。
+
+设计要点：
+- 全部 best-effort：ffmpeg / Pillow 不可用或生成失败时返回 None，绝不影响任务提交；
+- 代理文件命名 ``{task_id}.{ext}``，按 task_id 前缀唯一匹配，无需改 DB schema；
+- 视频代理 ≤480px 宽、24fps、crf 32（约原文件的 5-10%），图片代理 ≤960px JPEG quality 72。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import time
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+PROXY_DIRNAME = "proxies"
+_PROXY_TIMEOUT_SEC = 60
+_PROXY_VIDEO_MAX_WIDTH = 480
+_PROXY_IMAGE_MAX_SIDE = 960
+
+
+def proxies_dir() -> Path:
+    """返回代理目录绝对路径（相对项目根 cwd）。"""
+    return Path(os.getcwd()) / "data" / PROXY_DIRNAME
+
+
+def find_input_proxy(task_id: str) -> str | None:
+    """按 task_id 查找已存在的代理文件，找不到返回 None。
+
+    task_id 来自服务端生成或严格校验过的幂等键（[A-Za-z0-9_.-]{1,64}），
+    不含路径分隔符，可安全用于文件名匹配。
+    """
+    if not task_id or any(c in task_id for c in "/\\"):
+        return None
+    root = proxies_dir()
+    if not root.is_dir():
+        return None
+    for candidate in sorted(root.glob(f"{task_id}.*")):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return str(candidate)
+    return None
+
+
+def _make_image_proxy(src: str, dst: Path) -> bool:
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(src) as raw:
+            im = ImageOps.exif_transpose(raw)
+            im.thumbnail((_PROXY_IMAGE_MAX_SIDE, _PROXY_IMAGE_MAX_SIDE))
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            im.save(dst, format="JPEG", quality=72, optimize=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.debug("生成图片代理失败: %s", e)
+        return False
+
+
+def _make_video_proxy(src: str, dst: Path) -> bool:
+    from app.integrated_app.video_processor import FFmpegWrapper
+
+    ffmpeg = FFmpegWrapper().ffmpeg_path
+    if not ffmpeg:
+        return False
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        src,
+        "-vf",
+        f"scale='min({_PROXY_VIDEO_MAX_WIDTH},iw)':-2",
+        "-r",
+        "24",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "32",
+        "-movflags",
+        "+faststart",
+        str(dst),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_PROXY_TIMEOUT_SEC, check=False)
+        return proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.debug("生成视频代理失败: %s", e)
+        return False
+
+
+def ensure_input_proxy(task_id: str, input_path: str, media_type: str) -> str | None:
+    """为已保存的原始素材生成低码率代理，返回代理路径；失败返回 None。
+
+    Args:
+       task_id: 修复任务 ID（用于代理命名）。
+       input_path: 原始上传文件路径。
+       media_type: "image" 或 "video"。
+    """
+    if not task_id or not input_path or not os.path.isfile(input_path):
+        return None
+    existing = find_input_proxy(task_id)
+    if existing:
+        return existing
+    root = proxies_dir()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.debug("创建代理目录失败: %s", e)
+        return None
+
+    if media_type == "video":
+        dst = root / f"{task_id}.mp4"
+        ok = _make_video_proxy(input_path, dst)
+    else:
+        dst = root / f"{task_id}.jpg"
+        ok = _make_image_proxy(input_path, dst)
+
+    if not ok:
+        dst.unlink(missing_ok=True)
+        logger.debug("跳过代理生成: task_id=%s media_type=%s", task_id, media_type)
+        return None
+    return str(dst)
+
+
+def cleanup_expired_proxies(max_age_days: int) -> tuple[int, int]:
+    """按保留天数清理过期代理文件（与原始 uploads 7 天清理解耦）。
+
+    Returns:
+        (删除文件数, 释放字节数)。
+    """
+    root = proxies_dir()
+    if max_age_days <= 0 or not root.is_dir():
+        return 0, 0
+    cutoff = time.time() - max_age_days * 86400
+    removed, freed = 0, 0
+    for entry in root.iterdir():
+        if not entry.is_file():
+            continue
+        try:
+            st = entry.stat()
+            if st.st_mtime < cutoff:
+                size = st.st_size
+                entry.unlink()
+                removed += 1
+                freed += size
+        except OSError:
+            continue
+    if removed:
+        logger.info("input proxy 清理: 删除 %d 个过期代理，释放 %.1fMB", removed, freed / (1024 * 1024))
+    return removed, freed

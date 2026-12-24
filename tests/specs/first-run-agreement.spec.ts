@@ -7,10 +7,16 @@
  * 本 spec 专门补这格，因此显式清空 storageState 回到真实首启状态。
  */
 import { test, expect } from '@playwright/test';
-import { closeSseBeforeNavigation } from '@utils/wait-helpers';
+import { closeSseBeforeNavigation, startRestoreButton } from '@utils/wait-helpers';
 
-const SEEN_KEY = 'sv_agreement_seen_v1';
-const AGREEMENT_VERSION = '2026-09-15';
+const SEEN_KEY = 'sv_license_accepted';
+
+/** 期望的已接受版本串：与 app.js fetchLicenseState 同口径（服务端 license_version/eula_version） */
+async function expectedVersion(page: import('@playwright/test').Page): Promise<string> {
+  const res = await page.request.get('/api/license/status');
+  const body = await res.json();
+  return `${body.product.license_version}/${body.product.eula_version}`;
+}
 
 // 清掉全局预置，拿到首启状态（只留 config 的 baseURL 等设置）
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -29,6 +35,12 @@ test.describe('First-run agreement gate', () => {
   });
 
   test('未确认时协议遮罩可见，且挡住下方控件的命中测试', async ({ page }) => {
+    // 盲区补齐：门禁以服务端状态为准，必须真的请求 /api/license/status
+    const licenseRequests: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/api/license/status')) licenseRequests.push(r.url());
+    });
+
     await closeSseBeforeNavigation(page);
     await page.goto('/restore', { waitUntil: 'domcontentloaded' });
 
@@ -36,14 +48,15 @@ test.describe('First-run agreement gate', () => {
     await expect(modal).toBeVisible();
     await expect(modal).toHaveClass(/show/);
     await expect(page.locator('#agreementAck')).toBeDisabled();
+    expect(licenseRequests.length, '协议门禁应请求 /api/license/status').toBeGreaterThan(0);
 
     // 用 trial click 断言「命中测试被遮罩抢走」：它只做 hit-target 检查，
     // 不等可交互性，因此报错文案在 chromium/firefox/webkit 下都稳定，
     // 不会像匹配 "intercepts pointer events" 字样那样依赖某个引擎的措辞。
-    await expect(page.locator('#btnStartRestore')).toBeVisible();
+    await expect(startRestoreButton(page)).toBeVisible();
     let blocked = false;
     try {
-      await page.locator('#btnStartRestore').click({ trial: true, timeout: 3000 });
+      await startRestoreButton(page).click({ trial: true, timeout: 3000 });
     } catch (e) {
       blocked = true;
     }
@@ -64,7 +77,8 @@ test.describe('First-run agreement gate', () => {
     await ack.click();
 
     await expect(page.locator('#agreementModal')).toBeHidden();
-    expect(await page.evaluate((k) => localStorage.getItem(k), SEEN_KEY)).toBe(AGREEMENT_VERSION);
+    expect(await page.evaluate((k) => localStorage.getItem(k), SEEN_KEY))
+      .toBe(await expectedVersion(page));
 
     // 跨页面保持要在**新标签页**验证：同一标签页里再 goto 会撞上 app.js 的 SSE 重连风暴
     // （base.page.ts 为 firefox 记过同一症状：旧文档拆载与新文档 domcontentloaded 之间死锁，

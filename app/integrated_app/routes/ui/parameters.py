@@ -360,11 +360,15 @@ async def get_layout():
 class RestorePrefsRequest(BaseModel):
     """修复页偏好增量保存请求体。
 
-    两个字段都可选、都采用"浅 merge + 覆盖"语义，前端只传变更了的字段即可。
+    字段都可选；values / unlock_state / defaults 采用"浅 merge + 覆盖"语义，
+    presets 采用整体替换语义，前端只传变更了的字段即可。
     """
 
     values: dict | None = None
     unlock_state: dict | None = None
+    presets: list[dict] | None = None
+    defaults: dict | None = None
+    replace_defaults: bool = False
 
 
 @router.get("/restore-preferences")
@@ -378,11 +382,21 @@ async def load_restore_preferences():
         data: {
             values: {<form_name>: <value>, ...}
             unlock_state: {<form_name>: true/false, ...}
+            presets: [{"name": str, "values": {...}}, ...]
+            defaults: {<form_name>: <value>, ...}
         }
     """
     persistence = _get_persistence()
     values, unlocks = persistence.get_restore_form_values()
-    return {"success": True, "data": {"values": values, "unlock_state": unlocks}}
+    return {
+        "success": True,
+        "data": {
+            "values": values,
+            "unlock_state": unlocks,
+            "presets": persistence.get_restore_presets(),
+            "defaults": persistence.get_restore_defaults(),
+        },
+    }
 
 
 @router.post("/restore-preferences")
@@ -394,10 +408,14 @@ async def patch_restore_preferences(req: RestorePrefsRequest):
         {
             "values": {<form_name>: <value>, ...} | null,
             "unlock_state": {<form_name>: true/false, ...} | null,
+            "presets": [{"name": str, "values": {...}}, ...] | null,
+            "defaults": {<form_name>: <value>, ...} | null,
+            "replace_defaults": bool,
         }
-        任一字段 null 表示"本次不更新"，对应 dict 缺失的 key 也不会被删除。
+        任一字段 null 表示"本次不更新"，对应 dict 缺失的 key 也不会被删除；
+        presets 为整体替换语义，defaults 默认浅 merge（replace_defaults=True 时整体替换）。
 
-    返回：保存后当前完整快照（data.values + data.unlock_state）。
+    返回：保存后当前完整快照（data.values + data.unlock_state + data.presets + data.defaults）。
     失败时返回 success=false，data=null，error.message 带提示。
     """
     persistence = _get_persistence()
@@ -406,7 +424,19 @@ async def patch_restore_preferences(req: RestorePrefsRequest):
             values=req.values,
             unlock_state=req.unlock_state,
         )
-        return {"success": True, "data": {"values": values, "unlock_state": unlocks}}
+        if req.presets is not None:
+            persistence.set_restore_presets(req.presets)
+        if req.defaults is not None:
+            persistence.patch_restore_defaults(req.defaults, replace=req.replace_defaults)
+        return {
+            "success": True,
+            "data": {
+                "values": values,
+                "unlock_state": unlocks,
+                "presets": persistence.get_restore_presets(),
+                "defaults": persistence.get_restore_defaults(),
+            },
+        }
     except Exception as e:  # noqa: BLE001
         logger.exception("保存修复页偏好异常")
         return {"success": False, "data": None, "error": {"message": f"保存失败: {e}"}}

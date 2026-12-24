@@ -23,7 +23,7 @@
 import { test, expect, Page, Route } from '@playwright/test';
 import { setupAllMocks } from '@fixtures/api-mocks';
 import { mockBrowseDirResponse } from '@fixtures/test-data';
-import { closeSseBeforeNavigation } from '@utils/wait-helpers';
+import { closeSseBeforeNavigation, startRestoreButton } from '@utils/wait-helpers';
 
 // Dismiss the first-run onboarding modal: a fresh Playwright context has empty
 // localStorage (sv_onboarding_seen_v2), so the modal would show and intercept
@@ -94,7 +94,7 @@ test.describe('Security - XSS Prevention', () => {
       buffer: Buffer.from('fake-mp4-bytes'),
     });
     await expect(page.locator('#restoreFileInfo')).toBeVisible({ timeout: 10000 });
-    const startBtn = page.locator('#btnStartRestore');
+    const startBtn = startRestoreButton(page);
     await expect(startBtn).toBeVisible({ timeout: 10000 });
     await startBtn.click();
 
@@ -268,7 +268,8 @@ test.describe('Security - CSRF Protection', () => {
     await expect(page.locator('#restoreFileInfo')).toBeVisible({ timeout: 10000 });
     // The start button is disabled while the page runs its GPU probe; wait
     // until it is enabled (probe finished) before clicking.
-    const startBtn = page.locator('#btnStartRestore');
+    // ≤1100px 时主按钮在画布底部操作条（#btnStartRestoreCta，B15）。
+    const startBtn = startRestoreButton(page);
     await expect(startBtn).toBeVisible({ timeout: 10000 });
     await expect(startBtn).toBeEnabled({ timeout: 15000 });
     // 先注册 waitForResponse 再点击：mock 响应可能先于监听器注册完成，
@@ -493,6 +494,37 @@ test.describe('Security - Content Security Policy', () => {
         hasCspMetaTag,
         'No Content-Security-Policy header or meta tag found — the application should define a CSP',
       ).toBe(true);
+    }
+  });
+
+  test('CSP nonce 存在时，所有内联脚本均带 nonce（缺一即被静默拦截）', async ({ page }) => {
+    await setupAllMocks(page);
+    await closeSseBeforeNavigation(page);
+
+    for (const path of ['/', '/restore', '/history', '/settings']) {
+      await closeSseBeforeNavigation(page);
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
+
+      const result = await page.evaluate(() => {
+        const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+        const csp = meta ? meta.getAttribute('content') || '' : '';
+        const hasNonce = /'nonce-/.test(csp);
+        const inline = Array.from(document.querySelectorAll('script:not([src])'));
+        const missing = inline
+          .filter((s) => !s.nonce && !s.getAttribute('nonce'))
+          .map((s) => (s.textContent || '').trim().slice(0, 60));
+        return { hasNonce, total: inline.length, missing };
+      });
+
+      if (!result.hasNonce) {
+        // 无 nonce 的兜底渲染路径：跳过（本断言只守 nonce 收紧态）
+        continue;
+      }
+
+      expect(
+        result.missing,
+        `${path}: 存在未带 nonce 的内联脚本，浏览器会静默拦截（接口永不调用、页面无报错）`,
+      ).toEqual([]);
     }
   });
 });

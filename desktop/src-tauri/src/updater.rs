@@ -838,31 +838,6 @@ async fn do_update_steps(app: &AppHandle, info: &UpdateInfo) -> Result<()> {
     std::process::exit(0);
 }
 
-/// 传给安装器的参数：/S 静默 + /RELAUNCH 让安装器装完自动拉起应用。
-/// 抽成纯函数便于单测锁定契约（自写 NSIS 用什么标志就在这里改）。
-fn installer_args() -> Vec<&'static str> {
-    vec!["/S", "/RELAUNCH"]
-}
-
-/// 以独立进程组启动 NSIS 静默安装器：应用有序退出后它必须继续存活。
-#[cfg(windows)]
-fn launch_installer(exe: &Path) -> Result<()> {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(installer_args())
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .spawn()
-        .with_context(|| format!("启动安装器失败: {}", exe.display()))?;
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn launch_installer(exe: &Path) -> Result<()> {
-    Err(anyhow!("完整安装包更新仅支持 Windows: {}", exe.display()))
-}
-
 /// 启动时兜底清理上次更新失败残留的 app.bak（只删备份，不影响当前 app）。
 /// 更新成功收尾采用延迟 30s 异步删除，若仍被占用（杀毒/句柄延迟）则留待下次启动清理。
 pub fn cleanup_stale_backup(app_dir: &Path) {
@@ -1013,12 +988,18 @@ mod tests {
     }
 
     #[test]
-    fn installer_args_request_silent_and_relaunch() {
-        // 自更新七步的第 5-7 步契约：/S 静默安装 + /RELAUNCH 让 NSIS 装完自动拉起应用。
+    fn update_helper_invokes_installer_silently_and_relaunches() {
+        // 自更新七步的第 5-7 步契约：真实生产路径由 family_update.ps1 助手以
+        // `-ArgumentList '/S','/RELAUNCH'` 启动 NSIS 安装器（不是已删除的旧 launch_installer）。
+        // 直接锁定助手脚本里的参数，杜绝「测试测死代码、生产参数脱节」的假绿；
         // 改这两个标志时必须同步改 setup.nsi 的 $CMDLINE 检测，否则装完不会自动回来。
-        let args = installer_args();
-        assert!(args.contains(&"/S"), "必须静默安装");
-        assert!(args.contains(&"/RELAUNCH"), "必须让安装器装完自动重启应用");
+        let helper = crate::family_update::UPDATE_HELPER;
+        let line = helper
+            .lines()
+            .find(|l| l.contains("Start-Process") && l.contains("$installer"))
+            .expect("更新助手必须包含启动 NSIS 安装器的 Start-Process 调用");
+        assert!(line.contains("'/S'"), "必须静默安装：{}", line);
+        assert!(line.contains("'/RELAUNCH'"), "必须让安装器装完自动重启应用：{}", line);
     }
 
     #[test]

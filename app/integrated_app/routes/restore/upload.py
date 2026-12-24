@@ -45,6 +45,7 @@ from app.integrated_app.model_manager import ModelManager
 from app.integrated_app.model_registry import model_registry
 from app.integrated_app.routes.restore import common
 from app.integrated_app.security.magic_check import validate_upload_magic
+from app.integrated_app.security.path_guard import build_default_path_guard
 from app.integrated_app.services.restore_service import (
     _probe_media_geometry,
     model_size_from_dit_model,
@@ -121,6 +122,7 @@ async def upload_and_restore(
     request: Request,
     file: UploadFile | None = File(None),
     folder_path: str | None = Form(None),
+    file_path: str | None = Form(None),
     idempotency_key: str | None = Form(None),
     raw_params: UnifiedRestoreParams = Depends(common.parse_unified_params),
     history_db: HistoryDB = Depends(get_history_db),
@@ -133,9 +135,11 @@ async def upload_and_restore(
 
     API 端点：POST /api/restore/
 
-    支持两种输入方式（二选一）：
+    支持三种输入方式（三选一）：
     1. multipart/form-data 上传文件：字段名 "file"
     2. form 字段 "folder_path" 指定本地文件夹路径（取第一个媒体文件）
+    3. form 字段 "file_path" 指定本地单个媒体文件路径（B18 桌面拖拽按路径提交，
+       PathGuard 白名单校验，后端直接按路径读取，无需 base64 整读进内存）
 
     通用表单参数（由 common.parse_unified_params 解析）：
     - task_type: "auto"/"image"/"video"，默认 "auto"
@@ -178,7 +182,8 @@ async def upload_and_restore(
     Raises:
         HTTPException: 输入校验失败或服务不可用时抛出。
     """
-    if not (file and file.filename) and not (folder_path and folder_path.strip()):
+    has_path = bool((folder_path and folder_path.strip()) or (file_path and file_path.strip()))
+    if not (file and file.filename) and not has_path:
         raise HTTPException(status_code=400, detail="请上传文件或指定文件夹路径")
 
     # ============== 幂等键（P1-4） ==============
@@ -291,6 +296,25 @@ async def upload_and_restore(
             await file.seek(0)
             _, input_path = await file_cache.save_upload_file(file, sub_dir="video")
 
+    elif file_path and file_path.strip():
+        # B18 桌面拖拽按路径提交：PathGuard 白名单校验 + 本地媒体防线，直接按路径读取
+        src = Path(file_path.strip())
+        allowed_dirs = (
+            config.get("runtime", {}).get("security", {}).get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+        )
+        path_guard = build_default_path_guard(os.getcwd(), allowed_dirs)
+        if not path_guard.is_safe_path(src):
+            raise HTTPException(status_code=403, detail="不允许访问该路径（不在允许的目录范围内）")
+        if not await asyncio.to_thread(src.is_file):
+            raise HTTPException(status_code=400, detail="文件不存在或不是有效文件")
+        file_ext = src.suffix.lower()
+        detected_type = common.detect_media_type(file_ext)
+        if detected_type is None:
+            raise HTTPException(status_code=400, detail=f"不支持的文件类型: {src.name}")
+        input_path = str(src)
+        common.validate_local_media_files([(input_path, detected_type)], config)
+        input_sha256 = await asyncio.to_thread(compute_file_sha256, input_path)
+
     elif folder_path and folder_path.strip():
         folder = Path(folder_path.strip())
         if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
@@ -389,6 +413,14 @@ async def upload_and_restore(
     )
     record_id = await history_db.add_record(record)
     await common.create_task_state(task_id, record_id, history_db, task_type=task_type)
+    # B19：尽力生成「修复前」低码率代理（与原始上传 7 天清理解耦），供前后对比长期可用；
+    # 失败不影响任务提交，/input 端点在代理缺失时回退原始文件。
+    try:
+        from app.integrated_app.services.input_proxy import ensure_input_proxy
+
+        await asyncio.to_thread(ensure_input_proxy, task_id, input_path, task_type)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("修复前代理生成跳过: task_id=%s error=%s", task_id, e)
     if vram_warning:
         # medium 风险提示：仅写缓存（DB 白名单不含 warning），随进度查询/SSE 透出
         common.get_task_cache().update(task_id, vram_warning=vram_warning)

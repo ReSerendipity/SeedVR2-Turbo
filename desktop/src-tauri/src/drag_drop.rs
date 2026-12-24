@@ -59,7 +59,42 @@ pub fn validate_dragged_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 前端命令：读取拖入过的文件字节（base64），供桥接脚本构造 File 对象。
+/// 前端命令：仅登记拖入文件路径，不读取文件字节（B18 按路径提交契约）。
+///
+/// 单文件拖拽优先走「登记路径 → 随表单提交 file_path → 后端按路径读 + PathGuard」，
+/// 避免 1GB 视频通过 base64 整读进内存；read_dragged_file 仅作 <8MB 兜底。
+#[tauri::command]
+pub fn register_dragged_path(
+    path: String,
+    store: State<'_, DraggedFiles>,
+) -> Result<String, String> {
+    register_dragged_path_inner(&path, &store)
+}
+
+/// 前端命令：只读取拖入文件大小（不读字节），供桥接判断走按路径提交还是 base64 兜底。
+#[tauri::command]
+pub fn get_dragged_file_size(path: String) -> Result<serde_json::Value, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("拖入路径不是有效文件".into());
+    }
+    let bytes = p.metadata().map_err(|e| format!("读取失败: {e}"))?.len();
+    Ok(serde_json::json!({ "bytes": bytes, "path": path }))
+}
+
+fn register_dragged_path_inner(path: &str, store: &DraggedFiles) -> Result<String, String> {
+    let p = PathBuf::from(path);
+    if !p.is_absolute() {
+        return Err("拖入路径必须是绝对路径".into());
+    }
+    if !p.is_file() {
+        return Err("拖入路径不是有效文件".into());
+    }
+    store.allow_paths([p]);
+    Ok(path.to_string())
+}
+
+/// 前端命令：读取拖入过的文件字节（base64），供桥接脚本构造 File 对象（<8MB 兜底）。
 #[tauri::command]
 pub fn read_dragged_file(
     path: String,
@@ -103,6 +138,23 @@ mod tests {
         let many: Vec<PathBuf> = (0..600).map(|i| PathBuf::from(format!("C:/p{i}.png"))).collect();
         store.allow_paths(many);
         assert!(store.allowed.lock().unwrap().is_empty(), "超容量应清空");
+    }
+
+    #[test]
+    fn register_dragged_path_only_allows_registered_absolute_files() {
+        let store = DraggedFiles::default();
+        let dir = std::env::temp_dir().join(format!("seedvr2_drag_reg_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.png");
+        fs::write(&f, b"fake png").unwrap();
+        // 相对路径 → 拒绝
+        assert!(register_dragged_path_inner("relative/a.png", &store).is_err());
+        // 目录 → 拒绝
+        assert!(register_dragged_path_inner(&dir.to_string_lossy(), &store).is_err());
+        // 合法绝对路径 → 登记且能通过白名单
+        assert!(register_dragged_path_inner(&f.to_string_lossy(), &store).is_ok());
+        assert!(store.is_allowed(&f));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
