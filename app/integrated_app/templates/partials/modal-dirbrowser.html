@@ -1,0 +1,33 @@
+{# partials/modal-dirbrowser.html — 目录浏览模态框（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+    <!-- ===== 目录浏览模态框 ===== -->
+    <div class="sv-modal-overlay" id="dirBrowserModal">
+        <div class="sv-modal sv-modal-md">
+            <div class="sv-modal-header">
+                <h3><i class="bi bi-folder2-open"></i> {{ t('common.browse_folder') }}</h3>
+                <button class="sv-btn sv-btn-icon sv-btn-outline" aria-label="{{ t('common.close') }}" data-modal-close="dirBrowserModal">
+                    <i class="bi bi-x"></i>
+                </button>
+            </div>
+            <div class="sv-modal-body sv-p-0">
+                <!-- 当前路径 + 手动输入 -->
+                <div class="sv-flex sv-gap-2 sv-items-center sv-browser-toolbar">
+                    <input type="text" class="sv-form-control sv-flex-1 sv-text-sm" id="dirBrowserPathInput"
+                           placeholder="Enter path, e.g. C:\Users" aria-label="Directory path">
+                    <button class="sv-btn sv-btn-primary sv-btn-sm" id="dirBrowserGoBtn">{{ t('common.go') }}</button>
+                    <button class="sv-btn sv-btn-outline sv-btn-sm" id="dirBrowserOpenExplorerBtn"
+                            data-tooltip="{{ t('common.open_explorer') }}"
+                            aria-label="{{ t('common.open_explorer') }}">
+                        <i class="bi bi-folder2-open"></i>
+                    </button>
+                </div>
+                <!-- 目录列表 -->
+                <div id="dirBrowserList" class="sv-dir-list">
+                    <div class="sv-text-center sv-text-muted sv-p-8">{{ t('common.loading') }}</div>
+                </div>
+            </div>
+            <div class="sv-modal-footer">
+                <button class="sv-btn sv-btn-secondary" data-modal-close="dirBrowserModal">{{ t('common.cancel') }}</button>
+                <button class="sv-btn sv-btn-primary" id="dirBrowserSelectBtn">{{ t('common.select_folder') }}</button>
+            </div>
+        </div>
+    </div>

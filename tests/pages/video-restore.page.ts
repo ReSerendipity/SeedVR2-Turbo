@@ -164,7 +164,9 @@ export class VideoRestorePage extends BasePage {
     this.decodeTileSize = page.locator('#decodeTileSize');
     this.decodeTileOverlap = page.locator('#decodeTileOverlap');
 
-    this.btnStartRestore = page.locator('#btnStartRestore');
+    // ≤1100px 时主按钮在画布底部操作条（#btnStartRestoreCta），桌面在参数侧栏；
+    // 取「当前可见的那个」，两种宽度下的用例共用同一套点击/禁用断言。
+    this.btnStartRestore = page.locator('#btnStartRestore:visible, #btnStartRestoreCta:visible').first();
     this.btnResetRestore = page.locator('#btnResetRestore');
 
     this.onboardingModal = page.locator('#onboardingModal');

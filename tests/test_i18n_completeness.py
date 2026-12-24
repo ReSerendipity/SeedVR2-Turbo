@@ -28,10 +28,26 @@ PAGES = ["/", "/restore", "/history", "/system-status", "/settings"]
 
 # 模板里 t('namespace.key') 形式的调用
 T_CALL = re.compile(r"""\bt\(\s*['"]([A-Za-z0-9_.\-]+)['"]""")
-# JS 里 I['namespace.key'] / I["key"] 形式的取词。
+# 客户端取词的静态写法：I['k'] / __I18N__['k'] / i18n['k'] / _I['k'] / t('k') / tr('k')。
 # 负向预查排除 I['prefix.' + expr] 这类动态拼接取词：字面量前缀无法静态校验，
 # 由运行时的 || 兜底保证不崩。不排掉就会把 'status.' 当成键误报。
-JS_LOOKUP = re.compile(r"""\bI\[\s*['"]([A-Za-z0-9_.\-]+)['"]""")
+CLIENT_LOOKUP = re.compile(
+    r"""(?:
+        (?:__I18N__|\bi18n\b|\b_?I\w{0,2})\[\s*['"]([A-Za-z0-9_.\-]+)['"]\s*\]
+      | \b(?:tr|t)\(\s*['"]([A-Za-z0-9_.\-]+)['"]\s*\)
+    )""",
+    re.X,
+)
+#: 取词后紧跟 `|| '字面量'` 的硬编码兜底（i18n 单源化后禁止）
+CLIENT_FALLBACK = re.compile(
+    r"""(?:
+        \(\s*window\.__I18N__\s*&&\s*window\.__I18N__\[\s*['"][A-Za-z0-9_.\-]+['"]\s*\]\s*\)\s*\|\|\s*['"]
+      | (?:__I18N__|\bi18n\b|\b_?I\w{0,2})\[\s*['"][A-Za-z0-9_.\-]+['"]\s*\]\s*\|\|\s*['"]
+      | \b(?:tr|t)\(\s*['"][A-Za-z0-9_.\-]+['"]\s*\)\s*\|\|\s*['"]
+    )""",
+    re.X,
+)
+_SCRIPT_BLOCK = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S)
 
 
 def _static_lookup_keys(source: str) -> set[str]:
@@ -40,7 +56,23 @@ def _static_lookup_keys(source: str) -> set[str]:
     I['status.' + r.status] 这类写法会被正则抓出 'status.'，而合法的命名空间键
     永远不会以 '.' 结尾，据此判定为动态取词并跳过（由运行时的 || 兜底保证不崩）。
     注意别改用 \s*(?!\+) 排除：\s* 可回溯，匹配零个空格即可绕过 lookahead。"""
-    return {k for k in JS_LOOKUP.findall(source) if not k.endswith(".")}
+    return {a or b for a, b in CLIENT_LOOKUP.findall(source) if not (a or b).endswith(".")}
+
+
+def _script_blocks(source: str) -> str:
+    """模板里只有 <script> 块内的取词才是客户端取词（其余是 Jinja 服务端 t()）。"""
+    return "\n".join(body for attrs, body in _SCRIPT_BLOCK.findall(source) if "src=" not in attrs)
+
+
+def _client_sources() -> list[Path]:
+    """客户端取词的全部来源：模板内联脚本 + static/js/**/*.js（含 C4 外置的 pages/ 子目录）。"""
+    return sorted(TEMPLATES_DIR.rglob("*.html")) + sorted((TEMPLATES_DIR.parent / "static/js").rglob("*.js"))
+
+
+def _client_body(src: Path) -> str:
+    """模板只取 <script> 块（其余是 Jinja 服务端 t()），JS 文件整份参与扫描。"""
+    text = src.read_text(encoding="utf-8")
+    return _script_blocks(text) if src.suffix == ".html" else text
 
 
 # 渲染结果中的裸键（命名空间.蛇形名），用于扫描可见文本
@@ -90,7 +122,7 @@ def test_template_keys_resolve_in_every_locale(lang: str) -> None:
     """
     data = _load_all()[lang]
     missing: list[str] = []
-    for tpl in sorted(TEMPLATES_DIR.glob("*.html")):
+    for tpl in sorted(TEMPLATES_DIR.rglob("*.html")):
         for key in T_CALL.findall(tpl.read_text(encoding="utf-8")):
             if not _resolves(data, key) and key not in missing:
                 missing.append(key)
@@ -114,7 +146,7 @@ def test_no_dead_fallback_copy_idioms() -> None:
         # 型 2：t('x') if t('x') else '…'（同一键重复出现的条件表达式死回退）
         re.compile(r"""\{\{\s*t\(\s*['"]([^'"]+)['"]\s*\)\s+if\s+t\(\s*['"]([^'"]+)['"]\s*\)\s+else\s+"""),
     ]
-    for tpl in sorted(TEMPLATES_DIR.glob("*.html")):
+    for tpl in sorted(TEMPLATES_DIR.rglob("*.html")):
         for lineno, line in enumerate(tpl.read_text(encoding="utf-8").splitlines(), 1):
             for pattern in patterns:
                 if pattern.search(line):
@@ -154,7 +186,7 @@ def test_no_cjk_in_visible_template_text() -> None:
     按 i18n 惯例白名单豁免；真正的页面文案必须走 t() 键。
     """
     offenders: list[str] = []
-    for tpl in sorted(TEMPLATES_DIR.glob("*.html")):
+    for tpl in sorted(TEMPLATES_DIR.rglob("*.html")):
         source = tpl.read_text(encoding="utf-8")
         stripped = source
         for pattern in (_JINJA_COMMENT, _JINJA_TAG, _HTML_COMMENT, _SCRIPT_OR_STYLE, _ANY_TAG):
@@ -181,8 +213,8 @@ def test_js_referenced_keys_are_injected(test_app) -> None:
     injected = set(re.findall(r'"([A-Za-z0-9_.\-]+)":', html[start : start + 200_000]))
 
     used: set[str] = set()
-    for src in list(TEMPLATES_DIR.glob("*.html")) + list((TEMPLATES_DIR.parent / "static/js").glob("*.js")):
-        used |= _static_lookup_keys(src.read_text(encoding="utf-8"))
+    for src in _client_sources():
+        used |= _static_lookup_keys(_client_body(src))
 
     missing = sorted(k for k in used if k not in injected)
     assert not missing, f"JS 取词但 __I18N__ 未提供的键: {missing}"
@@ -208,7 +240,7 @@ def test_templates_have_balanced_attribute_quotes() -> None:
     JS 的 querySelector 也永远拿不到它。控制台零输出，只能靠静态检查发现。
     """
     offenders: list[str] = []
-    for tpl in sorted(TEMPLATES_DIR.glob("*.html")):
+    for tpl in sorted(TEMPLATES_DIR.rglob("*.html")):
         for lineno, line in enumerate(tpl.read_text(encoding="utf-8").splitlines(), 1):
             stripped = line.strip()
             # 注释行与 Jinja 控制行不参与属性解析，跳过避免误报
@@ -318,9 +350,14 @@ def test_csp_permits_on_demand_webfont_origins(test_app) -> None:
     Google Fonts」而把 CSP 收紧——那会让字体选择器静默失败，14 个选项全部
     退化成系统字体，变成用户点了没反应的假功能。此断言把 CSP 与 JS 常量绑死。
     """
-    js = (TEMPLATES_DIR.parent / "static" / "js" / "app.js").read_text(encoding="utf-8")
-    m = re.search(r"WEBFONT_CSS\s*=\s*'(https?://[^']+)'", js)
-    assert m, "app.js 里找不到 WEBFONT_CSS 常量（按需注入被改掉了？同步更新本用例）"
+    # E2 后字体按需注入在 components/fonts.js；扫描全部客户端 JS，避免再次挪位置时静默失效
+    js_dir = TEMPLATES_DIR.parent / "static" / "js"
+    m = None
+    for src in sorted(js_dir.rglob("*.js")):
+        m = re.search(r"WEBFONT_CSS\s*=\s*'(https?://[^']+)'", src.read_text(encoding="utf-8"))
+        if m:
+            break
+    assert m, "static/js/**/*.js 里找不到 WEBFONT_CSS 常量（按需注入被改掉了？同步更新本用例）"
     hosts = set(re.findall(r"https?://([^/']+)", m.group(1)))
     assert hosts, "WEBFONT_CSS 未解析出任何主机"
     # 样式表来自 googleapis，真正的 woff2 由 Google 重定向到 gstatic（对应 CSP font-src）
@@ -332,3 +369,66 @@ def test_csp_permits_on_demand_webfont_origins(test_app) -> None:
     policy = meta.group(1)
     for host in hosts:
         assert host in policy, f"CSP 未放行按需字体源 {host}（会让标题字体选择器静默失效）：{policy[:200]}"
+
+
+# ── 客户端 i18n 单源化门禁（2026-12-24，B7）──────────────────────────────
+# 背景：app.js 曾自带 4 语私有词表（缺 zh-TW），其中 39 个键在 locales/*.json 里
+# 根本不存在；模板与 JS 另有 161 处 `I['x'] || '中文兜底'` 硬编码兜底——键存在时
+# 兜底永不生效（纯死代码），键缺失时静默显示硬编码文案。现已删除私有词表、清空
+# 硬编码兜底，t()/tr() 只读 window.__I18N__ 并对缺键 console.warn。下面四条断言
+# 把「单源」钉死，防止回潮。
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_client_keys_resolve_in_every_locale(lang: str) -> None:
+    """模板内联脚本与 static/js 里取用的每个键，都必须在 5 个语言文件里可解析。
+
+    缺任何一个语言，该语言用户就会看到裸键（t()/tr() 缺键只告警并返回键名）。
+    """
+    data = _load_all()[lang]
+    missing = sorted(
+        {key for src in _client_sources() for key in _static_lookup_keys(_client_body(src)) if not _resolves(data, key)}
+    )
+    assert not missing, f"{lang}.json 缺少客户端取词键: {missing}"
+
+
+def test_no_hardcoded_fallback_after_client_lookup() -> None:
+    """禁止 `取词 || '字面量'` 硬编码兜底：缺键必须由 t()/tr() 告警，而不是静默兜底。"""
+    offenders: list[str] = []
+    for src in _client_sources():
+        for lineno, line in enumerate(src.read_text(encoding="utf-8").splitlines(), 1):
+            if CLIENT_FALLBACK.search(line):
+                offenders.append(f"{src.name}:{lineno}")
+    assert not offenders, f"客户端取词仍带硬编码兜底（应补键并改为缺键告警）: {offenders}"
+
+
+def test_app_js_has_no_private_translation_table() -> None:
+    """任何客户端 JS 不得再带私有词表；i18n 单一实现（E1 后位于 core/i18n.js）只读 window.__I18N__ 并对缺键告警。"""
+    js_dir = TEMPLATES_DIR.parent / "static" / "js"
+    for src in sorted(js_dir.rglob("*.js")):
+        text = src.read_text(encoding="utf-8")
+        assert (
+            "_translations" not in text
+        ), f"{src.name} 私有词表回潮（i18n 必须单源：locales/*.json → window.__I18N__）"
+    i18n_js = (js_dir / "core" / "i18n.js").read_text(encoding="utf-8")
+    assert "window.__I18N__" in i18n_js, "core/i18n.js 的 t() 未读取 window.__I18N__"
+    assert "缺少翻译键" in i18n_js, "core/i18n.js 的 t() 缺键时必须 console.warn"
+
+
+def test_locales_have_identical_key_sets() -> None:
+    """5 个语言文件的键集合必须完全一致（zh-TW 等语言不得靠回退其它语言兜底）。"""
+
+    def flatten(node: dict, prefix: str = "") -> set[str]:
+        out: set[str] = set()
+        for key, value in node.items():
+            full = f"{prefix}{key}"
+            if isinstance(value, dict):
+                out |= flatten(value, full + ".")
+            else:
+                out.add(full)
+        return out
+
+    sets = {lang: flatten(_load_all()[lang]) for lang in LANGS}
+    base = sets["zh"]
+    for lang, keys in sets.items():
+        assert keys == base, f"{lang}.json 与 zh.json 键集合不一致：缺 {sorted(base - keys)}，多 {sorted(keys - base)}"

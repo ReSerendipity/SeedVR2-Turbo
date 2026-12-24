@@ -25,6 +25,16 @@ export class HistoryPage extends BasePage {
   // Clear-history options modal (dynamically created by app.js)
   readonly clearHistoryModal: Locator;
 
+  // Scope switch: history / trash (B8)
+  readonly btnScopeActive: Locator;
+  readonly btnScopeRecycle: Locator;
+  readonly btnPurgeRecycle: Locator;
+
+  // Sorting + batch selection (D5)
+  readonly sortOrder: Locator;
+  readonly chkSelectAll: Locator;
+  readonly btnDeleteSelected: Locator;
+
   readonly path = '/history';
 
   constructor(page: Page) {
@@ -44,8 +54,19 @@ export class HistoryPage extends BasePage {
     this.btnNextPage = page.locator('#btnNextPage');
     this.pageInfo = page.locator('#pageInfo');
 
-    this.emptyState = page.locator('#historyBody .sv-empty-state');
+    // 空态：桌面在表格空行里，≤768px 在卡片容器里（CSS 只显示卡片视图）
+    this.emptyState = page
+      .locator('#historyBody .sv-empty-state:visible, #historyCards .sv-empty-state:visible')
+      .first();
     this.clearHistoryModal = page.locator('#clearHistoryModal');
+
+    this.btnScopeActive = page.locator('#btnScopeActive');
+    this.btnScopeRecycle = page.locator('#btnScopeRecycle');
+    this.btnPurgeRecycle = page.locator('#btnPurgeRecycle');
+
+    this.sortOrder = page.locator('#sortOrder');
+    this.chkSelectAll = page.locator('#chkSelectAll');
+    this.btnDeleteSelected = page.locator('#btnDeleteSelected');
   }
 
   async goto(): Promise<void> {
@@ -96,8 +117,16 @@ export class HistoryPage extends BasePage {
   }
 
   async getRowCount(): Promise<number> {
-    const rows = this.historyBody.locator('tr:not(.sv-skeleton-row):not(.empty-row)');
-    return await rows.count();
+    // 桌面数表格行、≤768px 数卡片：用「可见记录」口径，跨 viewport 通用
+    return await this.visibleRecords.count();
+  }
+
+  /**
+   * 当前真正可见的记录项：桌面是表格行，≤768px 时 CSS 强制卡片视图。
+   * 断言用这个而不是固定 `.sv-table` / `tr`，否则移动 project 必红。
+   */
+  get visibleRecords(): Locator {
+    return this.page.locator('#historyBody tr[data-record-id]:visible, #historyCards .sv-history-card:visible');
   }
 
   async goToPage(pageNum: number): Promise<void> {

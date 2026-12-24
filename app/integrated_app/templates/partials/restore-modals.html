@@ -1,0 +1,101 @@
+{# partials/restore-modals.html — 工作台浮层（浮动帮助、首次引导、协议确认、窄屏参数 FAB、批量对比浮层）（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+<!-- 浮动帮助 -->
+<div class="sv-float-help" id="floatHelp">
+    <button class="sv-float-help__toggle" id="helpToggle" type="button" aria-label="{{ t('restore.open_help') }}" aria-expanded="false">?</button>
+    <div class="sv-float-help__panel">
+        <div class="sv-float-help__panel-header">
+            <span class="sv-float-help__panel-title">{{ t('restore.help_title', default='快速帮助') }}</span>
+            <button class="sv-float-help__panel-close" id="helpClose" type="button" aria-label="{{ t('common.close') }}">&#x2715;</button>
+        </div>
+        <div class="sv-float-help__step">
+            <span class="sv-float-help__step-num">1</span>
+            <span>{{ t('restore.onboarding_step1') }}</span>
+        </div>
+        <div class="sv-float-help__step">
+            <span class="sv-float-help__step-num">2</span>
+            <span>{{ t('restore.onboarding_step2') }}</span>
+        </div>
+        <div class="sv-float-help__step">
+            <span class="sv-float-help__step-num">3</span>
+            <span>{{ t('restore.onboarding_step3') }}</span>
+        </div>
+        <div class="sv-float-help__shortcut">
+            {{ t('restore.onboarding_shortcut') }}
+        </div>
+    </div>
+</div>
+
+<!-- 首次引导模态框 -->
+<div class="sv-modal-overlay sv-hidden" id="onboardingModal">
+    <div class="sv-modal sv-onb-modal">
+        <h2 class="sv-onb-title">{{ t('restore.onboarding_title') }}</h2>
+        <p class="sv-onb-desc">{{ t('restore.onboarding_desc') }}</p>
+        <ul class="sv-onb-list">
+            <li class="sv-onb-item">
+                <span class="sv-onb-num">1</span>
+                <span>{{ t('restore.onboarding_step1') }}</span>
+            </li>
+            <li class="sv-onb-item">
+                <span class="sv-onb-num">2</span>
+                <span>{{ t('restore.onboarding_step2') }}</span>
+            </li>
+            <li class="sv-onb-item">
+                <span class="sv-onb-num">3</span>
+                <span>{{ t('restore.onboarding_step3') }}</span>
+            </li>
+        </ul>
+        <div class="sv-onb-shortcut">{{ t('restore.onboarding_shortcut') }}</div>
+        <div class="sv-onb-actions">
+            <button id="onboardingClose" type="button" class="sv-btn sv-btn-primary sv-onb-close">
+                {{ t('restore.onboarding_ack', default='知道了，开始使用') }}
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- P1-1 首次使用协议确认（合规整改 2026-09-15；必须勾选后关闭，无遮罩关闭）。
+     文案走 i18n 键（评估 R1/E20 整改 2026-11-06）；<b> 与 <a> 锚点留在模板（词表值不含 HTML）。 -->
+<div class="sv-modal-overlay sv-hidden" id="agreementModal">
+    <div class="sv-modal sv2-agreement-modal">
+        <h2 class="sv2-agreement-title">{{ t('restore.agreement_title') }}</h2>
+        <p class="sv2-agreement-text">{{ t('restore.agreement_intro_1') }}<b>{{ t('restore.agreement_intro_local') }}</b>{{ t('restore.agreement_intro_2') }}
+            <a href="https://github.com/ReSerendipity/SeedVR2-Turbo/blob/main/docs/USER_AGREEMENT.md" target="_blank" rel="noopener">{{ t('restore.agreement_link_user') }}</a> {{ t('restore.agreement_connector') }}
+            <a href="https://github.com/ReSerendipity/SeedVR2-Turbo/blob/main/docs/PRIVACY_POLICY.md" target="_blank" rel="noopener">{{ t('restore.agreement_link_privacy') }}</a>{{ t('restore.agreement_intro_3') }}</p>
+        <ul class="sv2-agreement-list">
+            <li>{{ t('restore.agreement_rule_1') }}</li>
+            <li>{{ t('restore.agreement_rule_2') }}</li>
+            <li>{{ t('restore.agreement_rule_3') }}</li>
+            <li>{{ t('restore.agreement_rule_4') }}</li>
+        </ul>
+        <label class="sv2-agree-row">
+            <input type="checkbox" id="agreementChk">
+            <span>{{ t('restore.agreement_checkbox') }}</span>
+        </label>
+        <button id="agreementAck" type="button" class="sv-btn sv-btn-primary sv2-agreement-ack" disabled>{{ t('restore.agreement_confirm') }}</button>
+    </div>
+</div>
+
+
+<button type="button" class="sv2-sb-restore sv-hidden" id="btnRestoreSidebar" title="{{ t('restore.expand_params_tip') }}"><i class="bi bi-sliders" aria-hidden="true"></i> {{ t('restore.params_short') }}</button>
+
+<!-- 批量结果前后对比浮层（D6）：点结果卡的「对比」打开，左右并排原始素材与修复产物 -->
+<div class="sv-batch-compare" id="batchCompare" role="dialog" aria-modal="true" aria-hidden="true" aria-label="{{ t('restore.batch_result_open') }}">
+    <div class="sv-batch-compare-card">
+        <div class="sv-batch-compare-head">
+            <span class="sv-batch-compare-title" id="batchCompareTitle"></span>
+            <button type="button" class="sv-btn sv-btn-sm sv-btn-outline" id="btnBatchCompareClose" aria-label="{{ t('common.close') }}" title="{{ t('common.close') }}">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="sv-batch-compare-body">
+            <figure class="sv-batch-compare-figure">
+                <div class="sv-batch-compare-pane" id="batchCompareBeforePane"></div>
+                <figcaption>{{ t('restore.before') }}</figcaption>
+            </figure>
+            <figure class="sv-batch-compare-figure">
+                <div class="sv-batch-compare-pane" id="batchCompareAfterPane"></div>
+                <figcaption>{{ t('restore.after') }}</figcaption>
+            </figure>
+        </div>
+    </div>
+</div>

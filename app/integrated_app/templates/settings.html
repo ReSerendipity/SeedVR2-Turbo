@@ -46,6 +46,42 @@
     </div>
 </div>
 
+<!-- 桌面壳偏好（仅壳内渲染：浏览器模式 window.__seedvr2Shell 不存在，整段保持隐藏） -->
+<div class="sv-settings-panel sv-hidden" id="desktopPrefsPanel">
+    <div class="sv-about-section-title">
+        <i class="bi bi-window-stack" aria-hidden="true"></i>
+        {{ t('settings.desktop_section') }}
+    </div>
+    <div class="sv-card">
+        <div class="sv-card-body">
+            <label class="sv-settings-row sv-settings-row-toggle" for="desktopCloseToTray">
+                <span class="sv-settings-label">{{ t('settings.desktop_close_to_tray') }}</span>
+                <input type="checkbox" id="desktopCloseToTray" class="sv-settings-toggle">
+            </label>
+            <p class="sv-text-muted sv-settings-hint-note">{{ t('settings.desktop_close_to_tray_hint') }}</p>
+            <label class="sv-settings-row sv-settings-row-toggle" for="desktopNotificationSound">
+                <span class="sv-settings-label">{{ t('settings.desktop_notification_sound') }}</span>
+                <input type="checkbox" id="desktopNotificationSound" class="sv-settings-toggle">
+            </label>
+            <label class="sv-settings-row sv-settings-row-toggle" for="desktopAutoCheckUpdate">
+                <span class="sv-settings-label">{{ t('settings.desktop_auto_check_update') }}</span>
+                <input type="checkbox" id="desktopAutoCheckUpdate" class="sv-settings-toggle">
+            </label>
+            <div class="sv-settings-row">
+                <span class="sv-settings-label">{{ t('settings.desktop_actions') }}</span>
+                <span class="sv-flex sv-gap-2">
+                    <button type="button" class="sv-btn sv-btn-sm sv-btn-outline" id="btnDesktopOpenLogs">
+                        <i class="bi bi-folder2-open"></i> {{ t('settings.desktop_open_logs') }}
+                    </button>
+                    <button type="button" class="sv-btn sv-btn-sm sv-btn-secondary" id="btnDesktopCheckUpdate">
+                        <i class="bi bi-arrow-repeat"></i> {{ t('settings.desktop_check_update') }}
+                    </button>
+                </span>
+            </div>
+        </div>
+    </div>
+</div>
+
     <div class="sv-about">
     <!-- 关于项目 -->
     <div class="sv-about-section-title">
@@ -322,24 +358,9 @@
     </div>
 </div>
 
+{% endblock %}
 
-<script nonce="{{ csp_nonce | default('') }}">
-document.addEventListener('DOMContentLoaded', function () {
-    // 界面语言（复用右上角语言切换逻辑，切换后自动刷新）
-    var localeSel = document.getElementById('settingsLocale');
-    if (localeSel) {
-        localeSel.addEventListener('change', function () {
-            SeedVR2.switchLocale(localeSel.value);
-        });
-    }
-    // 主题（与全局主题按钮共用 localStorage('sv-theme')）
-    var themeSel = document.getElementById('settingsTheme');
-    if (themeSel) {
-        themeSel.value = localStorage.getItem('sv-theme-brand') || 'light';
-        themeSel.addEventListener('change', function () {
-            SeedVR2.applyTheme(themeSel.value);
-        });
-    }
-});
-</script>
+{% block scripts %}
+{# E3：页面脚本外置为可缓存静态 JS（defer 在 visibility/core/components/app.js 之后、DOMContentLoaded 之前执行） #}
+<script defer nonce="{{ csp_nonce | default('') }}" src="/static/js/pages/settings.js?v=1.0.0"></script>
 {% endblock %}

@@ -450,6 +450,28 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"uploads 保留策略清理初始化失败（不影响服务启动）: {e}")
 
+    # B19：修复前低码率代理（data/proxies/）单独按 outputs_max_age_days 判龄清理，
+    # 与原始 uploads 7 天清理解耦；启动补清一次并挂周期任务。
+    try:
+        from app.integrated_app.services.input_proxy import cleanup_expired_proxies
+
+        proxy_age_days = int(retention_cfg.get("outputs_max_age_days", 14) or 0)
+        if proxy_age_days > 0:
+            removed, freed = await asyncio.to_thread(cleanup_expired_proxies, proxy_age_days)
+            if removed:
+                logger.info(f"启动 input proxy 清理: 删除 {removed} 个过期代理，释放 {freed / (1024 * 1024):.1f}MB")
+
+            async def _periodic_proxy_cleanup():
+                while True:
+                    await asyncio.sleep(int(retention_cfg.get("outputs_cleanup_interval_seconds", 3600) or 3600))
+                    await asyncio.to_thread(cleanup_expired_proxies, proxy_age_days)
+
+            app.state.proxy_cleanup_task = app.state.task_scheduler.task(
+                "input-proxy-cleanup", _periodic_proxy_cleanup()
+            )
+    except Exception as e:
+        logger.warning(f"input proxy 清理初始化失败（不影响服务启动）: {e}")
+
     # 模型空闲超时自动卸载（P1-2）：cache_model 驻留模型时，
     # 空闲超过阈值自动卸载释放 GPU/CPU 资源，兼顾跨任务复用与资源可用性
     idle_unload_minutes = int(config.get("model", {}).get("idle_unload_minutes", 15) or 0)

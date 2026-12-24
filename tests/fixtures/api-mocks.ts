@@ -79,6 +79,36 @@ export async function mockGpuInfoSuccess(page: Page): Promise<void> {
 }
 
 /**
+ * Default low-risk mock for F4 VRAM pre-check (`GET /api/system/gpu/recommend-params`).
+ * Without this mock, preflightVramRisk() hits the real GPU endpoint — on a busy GPU
+ * (e.g. ComfyUI resident) it returns risk='high' and pops a blocking confirm dialog
+ * in every positive/CTA/error test. Dedicated high-risk behavior is tested explicitly
+ * in image-restore.spec.ts (VRAM preflight).
+ */
+export async function mockRecommendParamsLowRisk(page: Page): Promise<void> {
+  await page.route('**/api/system/gpu/recommend-params**', async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: {
+          precision: 'fp8',
+          enable_blockswap: false,
+          blocks_to_swap: 0,
+          tile_size: 512,
+          vram_tile_overlap: 64,
+          estimated_vram_gb: 6.0,
+          available_vram_gb: 12.0,
+          risk: 'low',
+          warning: '',
+        },
+      }),
+    });
+  });
+}
+
+/**
  * Mock the system info endpoint.
  */
 export async function mockSystemInfoSuccess(page: Page): Promise<void> {
@@ -761,6 +791,7 @@ export async function setupAllMocks(page: Page, opts: MockOptions = {}): Promise
   // System API mocks
   await mockHealthSuccess(page);
   await mockGpuInfoSuccess(page);
+  await mockRecommendParamsLowRisk(page);
   await mockSystemInfoSuccess(page);
   await mockSettingsGetSuccess(page);
   await mockSettingsUpdateSuccess(page);

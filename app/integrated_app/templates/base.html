@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {% set csp_nonce = csp_nonce | default('') %}
     {# CSP 收紧 S2（docs/CSP_TIGHTENING_ROADMAP.md）：nonce 存在时 script-src 不再含
-       'unsafe-inline'——全部 7 处内联脚本均带 nonce（render_page 无条件注入）；
+       'unsafe-inline'——本模板与各页的内联脚本**必须全部带 nonce**（自查口径：任何
+       无 src 的 <script> 都要写 nonce，缺一即被浏览器静默拦下，接口永不调用）。
        仅当 nonce 缺失（异常渲染路径）才回退 unsafe-inline 保证页面不死。
        S4 Phase 2（WO-B17，2026-11-09）：style-src 去掉 'unsafe-inline'（与
        security_headers.py 的 _DEFAULT_CSP 原子同改，交集语义下两处必须一致）。 #}
@@ -52,18 +53,20 @@
     </script>
 
     <!-- Bootstrap 5 CSS (本地) -->
-    <link href="/static/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/vendor/bootstrap/bootstrap.min.css?v=2.0.4" rel="stylesheet">
     <!-- Bootstrap Icons (本地) -->
-    <link href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css?v=2.0.4" rel="stylesheet">
     <!-- Warm Print 字体：DM Sans 正文 + Instrument Serif 展示字体 (本地) -->
-    <link rel="stylesheet" href="/static/fonts/fonts.css">
+    <link rel="preload" as="font" type="font/woff2" href="/static/fonts/DMSans-Regular.woff2" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="/static/fonts/InstrumentSerif-Regular.woff2" crossorigin>
+    <link rel="stylesheet" href="/static/fonts/fonts.css?v=2.0.4">
 
     <!-- 自定义样-->
     <link rel="stylesheet" href="/static/css/style.css?v=3.16.3">
 
     {% block head %}{% endblock %}
 </head>
-<body>
+<body data-page="{{ active_page | default('') }}">
 
     <div id="licenseBanner" class="sv-hidden license-banner">
       <strong>{{ t('license.updated') }}</strong><span id="licenseText"></span>
@@ -78,223 +81,82 @@
 
     <a href="#main-content" class="sv-skip-link">{{ t('common.skip_to_content') }}</a>
 
-    <!-- ===== 顶部导航栏（三区布局：品牌 / 标题 / 操作区?===== -->
-    <header class="sv-navbar-wrapper">
-    <nav class="sv-navbar">
-        <a href="/" class="sv-navbar-brand">
-            <svg class="brand-logo" width="22" height="22" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="7" fill="currentColor"/><text x="16" y="22" font-family="Georgia,serif" font-size="17" font-style="italic" fill="#faf7f2" text-anchor="middle">S</text></svg>
-            <span class="brand-text">SeedVR2<span class="brand-dot">.</span></span>
-        </a>
-
-        <ul class="sv-navbar-nav" id="mainNav">
-            <li>
-                <a href="/" class="sv-nav-link {% if active_page == 'index' %}active{% endif %}">
-                    <i class="bi bi-house-door nav-icon"></i>
-                    <span>{{ t('nav.home') }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="/restore" class="sv-nav-link {% if active_page == 'restore' %}active{% endif %}">
-                    <i class="bi bi-magic nav-icon"></i>
-                    <span>{{ t('nav.restore') }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="/history" class="sv-nav-link {% if active_page == 'history' %}active{% endif %}">
-                    <i class="bi bi-clock-history nav-icon"></i>
-                    <span>{{ t('nav.history') }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="/system-status" class="sv-nav-link {% if active_page == 'system' %}active{% endif %}">
-                    <i class="bi bi-cpu nav-icon"></i>
-                    <span>{{ t('nav.system') }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="/settings" class="sv-nav-link {% if active_page == 'settings' %}active{% endif %}">
-                    <i class="bi bi-gear nav-icon"></i>
-                    <span>{{ t('nav.settings') }}</span>
-                </a>
-            </li>
-            <li>
-                <a href="/downloads" class="sv-nav-link {% if active_page == 'downloads' %}active{% endif %}">
-                    <i class="bi bi-cloud-arrow-down nav-icon"></i>
-                    <span>{{ t('nav.downloads') }}</span>
-                </a>
-            </li>
-        </ul>
-
-        <div class="sv-navbar-actions">
-            <!-- 标题字体切换下拉 -->
-            <div class="sv-font-dropdown" id="fontDropdown">
-                <button class="sv-nav-icon-btn" id="btnFontSwitch" aria-label="{{ t('common.switch_font') }}" title="{{ t('common.switch_font') }}" aria-haspopup="true" aria-expanded="false">
-                    <span class="sv-font-dd-glyph">Aa</span>
-                </button>
-                <div class="sv-font-menu" id="fontMenu" role="menu"></div>
-            </div>
-
-            <!-- 主题切换按钮 -->
-            <button class="sv-theme-toggle" id="btnThemeToggle" aria-label="{{ t('common.switch_theme') }}" title="{{ t('common.switch_theme') }}">
-                <i class="bi bi-moon-stars-fill" id="themeIcon"></i>
-            </button>
-
-            <!-- 语言切换下拉菜单 -->
-            <div class="sv-locale-dropdown" id="localeDropdown">
-                <button class="sv-nav-icon-btn sv-nav-icon-btn--labeled" id="btnLocaleSwitch" aria-label="{{ t('common.switch_language') }}" title="{{ t('common.switch_language') }}" aria-haspopup="true" aria-expanded="false">
-                    <i class="bi bi-translate" aria-hidden="true"></i>
-                    <span class="sv-locale-code">{% if current_locale == 'zh' %}简中{% elif current_locale == 'zh-TW' %}繁中{% elif current_locale == 'en' %}EN{% elif current_locale == 'ja' %}日本語{% else %}FR{% endif %}</span>
-                </button>
-                <div class="sv-locale-menu" id="localeMenu" role="menu">
-                    <button class="sv-locale-item {% if current_locale == 'zh' %}active{% endif %}" data-locale="zh" role="menuitem">简中</button>
-                    <button class="sv-locale-item {% if current_locale == 'zh-TW' %}active{% endif %}" data-locale="zh-TW" role="menuitem">繁體中文</button>
-                    <button class="sv-locale-item {% if current_locale == 'en' %}active{% endif %}" data-locale="en" role="menuitem">English</button>
-                    <button class="sv-locale-item {% if current_locale == 'ja' %}active{% endif %}" data-locale="ja" role="menuitem">日本語</button>
-                    <button class="sv-locale-item {% if current_locale == 'fr' %}active{% endif %}" data-locale="fr" role="menuitem">Français</button>
-                </div>
-            </div>
-
-            <button class="sv-btn sv-btn-icon sv-btn-outline sv-md-hidden" id="btnToggleNav"
-                    aria-label="{{ t('common.menu') }}" title="{{ t('common.menu') }}">
-                <i class="bi bi-list"></i>
-            </button>
-        </div>
-    </nav>
-    </header>
-
-    <div class="sv-mobile-nav-overlay" id="mobileNavOverlay" aria-hidden="true"></div>
+    {% include "partials/navbar.html" %}
 
     <!-- ===== 主内容区 ===== -->
     <main class="sv-main" id="main-content">
         {% block content %}{% endblock %}
     </main>
 
-    <!-- ===== 自动系统状态组件（右下角 · 默认收起为状态点，点击/hover 展开） ===== -->
-    <div class="sv-sys-widget collapsed" role="status" aria-label="{{ t('system.title') }}">
-        <button class="sv-sys-widget-toggle" id="sysWidgetToggle" aria-label="{{ t('system.title') }}" aria-expanded="false" title="{{ t('system.title') }}">
-            <i class="bi bi-chevron-up"></i>
-        </button>
-        <div class="sv-sys-widget-body collapsed" id="sysWidgetBody">
-            <span class="sw-item">
-                <span class="sv-status-dot online" id="statusDot"></span>
-            </span>
-            <span class="sw-item sw-item-hide-mobile">
-                SeedVR2 v{{ app_version | default('?') }}
-            </span>
-            <span class="sw-item" id="statusModel">{{ t('settings.model_management') }}: {{ t('status.initializing') }}</span>
-            <span class="sw-item" id="statusGpu">GPU: --</span>
-            <span class="sw-item" id="statusMem">
-                <span class="sw-bar"><span class="sw-bar-fill sv-bar-fill-zero" id="statusMemFill"></span></span>
-                <span id="statusMemText">--</span>
-            </span>
-        </div>
-    </div>
-
-    <!-- ===== Toast 通知容器 ===== -->
-    <div class="sv-toast-container" id="toastContainer" role="status" aria-live="polite"></div>
-
-    <!-- ===== 确认模态框 ===== -->
-    <div class="sv-modal-overlay" id="confirmModal">
-        <div class="sv-modal">
-            <div class="sv-modal-header">
-                <h3 id="confirmTitle">{{ t('common.confirm') }}</h3>
-                <button class="sv-btn sv-btn-icon sv-btn-outline" aria-label="{{ t('common.close') }}" data-modal-close="confirmModal">
-                    <i class="bi bi-x"></i>
-                </button>
-            </div>
-            <div class="sv-modal-body">
-                <p id="confirmMessage"></p>
-            </div>
-            <div class="sv-modal-footer">
-                <button class="sv-btn sv-btn-secondary" data-modal-close="confirmModal">{{ t('common.cancel') }}</button>
-                <button class="sv-btn sv-btn-danger" id="confirmAction">{{ t('common.confirm') }}</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===== 目录浏览模态框 ===== -->
-    <div class="sv-modal-overlay" id="dirBrowserModal">
-        <div class="sv-modal sv-modal-md">
-            <div class="sv-modal-header">
-                <h3><i class="bi bi-folder2-open"></i> {{ t('common.browse_folder') }}</h3>
-                <button class="sv-btn sv-btn-icon sv-btn-outline" aria-label="{{ t('common.close') }}" data-modal-close="dirBrowserModal">
-                    <i class="bi bi-x"></i>
-                </button>
-            </div>
-            <div class="sv-modal-body sv-p-0">
-                <!-- 当前路径 + 手动输入 -->
-                <div class="sv-flex sv-gap-2 sv-items-center sv-browser-toolbar">
-                    <input type="text" class="sv-form-control sv-flex-1 sv-text-sm" id="dirBrowserPathInput"
-                           placeholder="Enter path, e.g. C:\Users" aria-label="Directory path">
-                    <button class="sv-btn sv-btn-primary sv-btn-sm" id="dirBrowserGoBtn">{{ t('common.go') }}</button>
-                    <button class="sv-btn sv-btn-outline sv-btn-sm" id="dirBrowserOpenExplorerBtn"
-                            data-tooltip="{{ t('common.open_explorer') }}"
-                            aria-label="{{ t('common.open_explorer') }}">
-                        <i class="bi bi-folder2-open"></i>
-                    </button>
-                </div>
-                <!-- 目录列表 -->
-                <div id="dirBrowserList" class="sv-dir-list">
-                    <div class="sv-text-center sv-text-muted sv-p-8">{{ t('common.loading') }}</div>
-                </div>
-            </div>
-            <div class="sv-modal-footer">
-                <button class="sv-btn sv-btn-secondary" data-modal-close="dirBrowserModal">{{ t('common.cancel') }}</button>
-                <button class="sv-btn sv-btn-primary" id="dirBrowserSelectBtn">{{ t('common.select_folder') }}</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===== 历史记录右键菜单 ===== -->
-    <div class="sv-context-menu" id="svContextMenu" role="menu" aria-hidden="true">
-        <button class="sv-context-menu-item" id="ctxOpenOutputDir" role="menuitem">
-            <i class="bi bi-folder2-open"></i>
-            <span>{{ t('history.open_output_dir') }}</span>
-        </button>
-        <button class="sv-context-menu-item" id="ctxRefreshRow" role="menuitem">
-            <i class="bi bi-arrow-clockwise"></i>
-            <span>{{ t('common.refresh') }}</span>
-        </button>
-        <div class="sv-context-menu-divider"></div>
-        <button class="sv-context-menu-item sv-context-menu-item-danger" id="ctxDeleteRecord" role="menuitem">
-            <i class="bi bi-trash"></i>
-            <span>{{ t('common.delete') }}</span>
-        </button>
-    </div>
-
-    <!-- ===== 脚本 ===== -->
+    <!-- ===== 脚本（defer：保持顺序、解析不阻塞；带 ?v= 走 immutable 强缓存） ===== -->
     <!-- Bootstrap JS (本地) -->
-    <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+    <script defer src="/static/vendor/bootstrap/bootstrap.bundle.min.js?v=2.0.4"></script>
     <!-- HTMX (本地) -->
-    <script src="/static/vendor/htmx/htmx.min.js"></script>
+    <script defer src="/static/vendor/htmx/htmx.min.js?v=2.0.4"></script>
     <!-- 可见性状态机（CSP 收紧 S4 Phase 1）：show/hide/isVisible 单一出口，
-         必须早于 app.js 与各页内联脚本加载（全局 SvVisibility） -->
-    <script src="/static/js/visibility.js?v=1.0.0"></script>
-    <!-- 应用脚本 -->
-    <script src="/static/js/app.js?v=3.8.5"></script>
-    <script src="/static/js/video-compare.js?v=1.0.1"></script>
+         必须早于 core/components/app.js 与各页脚本加载（全局 SvVisibility） -->
+    <script defer src="/static/js/visibility.js?v=1.0.0"></script>
+    <!-- E1 core 层（无页面状态依赖的通用能力；顺序：i18n → api → format → dom → store） -->
+    <script defer src="/static/js/core/i18n.js?v=1.0.0"></script>
+    <script defer src="/static/js/core/api.js?v=1.0.0"></script>
+    <script defer src="/static/js/core/format.js?v=1.0.0"></script>
+    <script defer src="/static/js/core/dom.js?v=1.0.0"></script>
+    <script defer src="/static/js/core/store.js?v=1.0.0"></script>
+    <!-- E2 components 层（依赖 core；顺序：toast → modal → 业务组件 → 进度/SSE/外设） -->
+    <script defer src="/static/js/components/toast.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/modal.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/license.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/upload.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/preview.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/compare.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/progress.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/sse.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/theme.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/locale.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/context-menu.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/dir-browser.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/history-actions.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/form.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/shortcuts.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/fonts.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/task-center.js?v=1.0.0"></script>
+    <!-- 应用装配入口（保持 window.SeedVR2 兼容 API）+ 视频对比 -->
+    <script defer src="/static/js/app.js?v=3.9.0"></script>
+    <script defer src="/static/js/components/video-compare.js?v=1.0.1"></script>
+
+    {% include "partials/sys-widget.html" %}
+    {% include "partials/toast.html" %}
+    {% include "partials/modal-confirm.html" %}
+    {% include "partials/modal-dirbrowser.html" %}
+    {% include "partials/context-menu.html" %}
 
     {% block scripts %}{% endblock %}
-    <script>
-    (async () => {
+    <script nonce="{{ csp_nonce | default('') }}">
+    // 脚本已改 defer：app.js 在解析完成后才执行，这里必须等 DOMContentLoaded 才能拿到 SeedVR2
+    document.addEventListener('DOMContentLoaded', async () => {
       try {
-        const r = await fetch('/api/license/status');
-        const s = await r.json();
-        if (!s.available || !s.needs_acceptance) return;
-        document.getElementById('licenseText').textContent =
-          ` 许可版本 ${s.product.license_version} / EULA ${s.product.eula_version} 需要重新确认。`;
+        // 许可确认统一走 app.js 的 fetchLicenseState/acceptLicense（单一实现）：
+        // 版本源取服务端 license_version/eula_version，localStorage 只缓存已接受版本。
+        // /restore 由阻塞式协议浮层承担同一份确认，本页横幅让位，避免同页两套 UI。
+        if (document.body && document.body.dataset.page === 'restore') return;
+        if (!window.SeedVR2 || !SeedVR2.fetchLicenseState) return;
+        const st = await SeedVR2.fetchLicenseState();
+        if (!st || !st.needShow) return;
+        document.getElementById('licenseText').textContent = ` 许可版本 ${st.version} 需要重新确认。`;
         const licenseBanner = document.getElementById('licenseBanner');
         licenseBanner.classList.remove('sv-hidden');
         licenseBanner.classList.add('sv-vis-block');
         document.getElementById('licenseAccept').onclick = async () => {
-          const a = await fetch('/api/license/accept', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-          if (a.ok) {
+          try {
+            await SeedVR2.acceptLicense();
             licenseBanner.classList.remove('sv-vis-block');
             licenseBanner.classList.add('sv-hidden');
+          } catch (e) {
+            if (SeedVR2.toast) SeedVR2.toast('许可接受失败：' + (e && e.message ? e.message : e), 'error', 8000);
           }
         };
       } catch (e) { /* 许可接口不可用时不阻断主流程 */ }
-    })();
+    });
     </script>
 </body>
 </html>

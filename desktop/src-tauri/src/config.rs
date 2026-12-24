@@ -136,6 +136,15 @@ pub fn set_close_to_tray(enabled: bool) -> Result<(), String> {
     cfg.save().map_err(|e| format!("{e:#}"))
 }
 
+/// 前端命令：开关「启动时自动检查更新」（设置页「桌面」分区）。
+/// 该偏好原本只能手改 config.json，前端无入口。
+#[tauri::command]
+pub fn set_auto_check_update(enabled: bool) -> Result<(), String> {
+    let mut cfg = AppConfig::load();
+    cfg.auto_check_update = enabled;
+    cfg.save().map_err(|e| format!("{e:#}"))
+}
+
 /// 窗口状态（`window_state.json`）。物理像素 + 双坐标，兼顾多显示器。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WindowState {

@@ -377,6 +377,67 @@ class TestRestoreTaskFlow:
         response = test_app.get("/api/restore/batch/nonexistent_batch_001/progress")
         assert response.status_code == 404
 
+    def test_app_server_has_no_relative_imports_for_direct_script_start(self):
+        """直跑 `python app/integrated_app/app_server.py`（CI e2e.yml / playwright webServer 均如此启动）
+        时 `__package__` 为 None，函数内相对导入会在 lifespan 抛 ImportError 被静默吞掉，
+        导致 `/api/license/status` 404、首启协议门禁失效。钉死本文件不得出现相对导入。"""
+        import ast
+        from pathlib import Path
+
+        src = Path(__file__).resolve().parents[1] / "app" / "integrated_app" / "app_server.py"
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        relative = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level > 0]
+        assert relative == [], f"app_server.py 存在相对导入（直跑脚本会断链），行号: {relative}"
+
+    def test_batch_asset_nonexistent_returns_404(self, test_app):
+        """D6：GET /api/restore/batch/{batch_id}/asset/{index} 对不存在批次/越界下标返回 404"""
+        assert test_app.get("/api/restore/batch/nonexistent_batch_001/asset/0?kind=output").status_code == 404
+        assert test_app.get("/api/restore/batch/nonexistent_batch_001/asset/0?kind=bad").status_code == 422
+
+    def test_batch_asset_serves_input_output_and_guards_path(self, test_app, tmp_path, monkeypatch):
+        """D6：素材端点按 kind 返回 input/output 与正确 MIME，越界 404、白名单外 403"""
+        import uuid
+
+        from app.integrated_app.routes.restore import common as restore_common
+        from app.integrated_app.services.task_state import task_state_store
+
+        monkeypatch.chdir(tmp_path)
+        out_dir = tmp_path / "outputs"
+        out_dir.mkdir()
+        in_file = out_dir / "in.png"
+        out_file = out_dir / "out.webp"
+        in_file.write_bytes(b"fake-png-bytes")
+        out_file.write_bytes(b"fake-webp-bytes")
+        outside_file = tmp_path / "outside.png"
+        outside_file.write_bytes(b"outside-bytes")
+
+        batch_id = f"batch-asset-{uuid.uuid4().hex[:8]}"
+        task_state_store.get_cached_or_create(batch_id, template={"status": "completed", "total": 1})
+        restore_common.get_task_cache().update(
+            batch_id,
+            results=[{"path": str(in_file), "output_path": str(out_file), "status": "completed"}],
+            media_type="image",
+        )
+
+        r_in = test_app.get(f"/api/restore/batch/{batch_id}/asset/0?kind=input")
+        assert r_in.status_code == 200
+        assert r_in.headers["content-type"].startswith("image/png")
+        assert r_in.content == b"fake-png-bytes"
+
+        r_out = test_app.get(f"/api/restore/batch/{batch_id}/asset/0?kind=output")
+        assert r_out.status_code == 200
+        assert r_out.headers["content-type"].startswith("image/webp")
+        assert r_out.content == b"fake-webp-bytes"
+
+        assert test_app.get(f"/api/restore/batch/{batch_id}/asset/5?kind=output").status_code == 404
+
+        restore_common.get_task_cache().update(
+            batch_id,
+            results=[{"path": str(outside_file), "output_path": str(out_file), "status": "completed"}],
+            media_type="image",
+        )
+        assert test_app.get(f"/api/restore/batch/{batch_id}/asset/0?kind=input").status_code == 403
+
     def test_batch_cancel_nonexistent_returns_404(self, test_app):
         """POST /api/restore/batch/{batch_id}/cancel 对不存在的批次应返回 404"""
         response = csrf_post(test_app, "/api/restore/batch/nonexistent_batch_002/cancel", json={})

@@ -35,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [chromium-desktop, firefox-desktop, webkit-desktop]
+        # chromium-mobile 是「移动 project 必须进 CI」的兜底（前端报告 B16）：
+        # 桌面-only 矩阵曾让 104 条 tablet/mobile 失败长期不可见。
+        project: [chromium-desktop, firefox-desktop, webkit-desktop, chromium-mobile]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

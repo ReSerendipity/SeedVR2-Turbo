@@ -135,7 +135,8 @@ pub fn launch_update_helper(
     Ok(())
 }
 
-const UPDATE_HELPER: &str = r#"$ErrorActionPreference = 'Stop'
+/// 更新助手脚本（pub(crate)：供 updater.rs 契约测试直接锁定真实安装器参数，避免测试与生产脱节）
+pub(crate) const UPDATE_HELPER: &str = r#"$ErrorActionPreference = 'Stop'
 $installer = $env:FAMILY_INSTALLER
 $appDir = $env:FAMILY_APP_DIR
 $appExe = $env:FAMILY_APP_EXE

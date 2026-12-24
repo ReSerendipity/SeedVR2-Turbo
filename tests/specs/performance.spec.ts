@@ -23,6 +23,8 @@
 import { test, expect, Page } from '@playwright/test';
 import { closeSseBeforeNavigation } from '@utils/wait-helpers';
 import { setupAllMocks } from '@fixtures/api-mocks';
+import { VideoRestorePage } from '../pages/video-restore.page';
+import { VIDEO_FILES } from '../fixtures/test-data';
 
 // ============================================================
 // Performance thresholds (in milliseconds unless otherwise noted)
@@ -370,8 +372,6 @@ test.describe('Performance - Progress Bar Animation', () => {
       const modal = document.getElementById('onboardingModal');
       if (modal) { modal.classList.remove('show'); modal.style.display = 'none'; }
     });
-    const { VideoRestorePage } = await import('../pages/video-restore.page');
-    const { VIDEO_FILES } = await import('../fixtures/test-data');
     const videoPage = new VideoRestorePage(page);
     await videoPage.uploadVideo(VIDEO_FILES.small);
     await videoPage.btnStartRestore.click();

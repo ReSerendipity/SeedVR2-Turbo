@@ -5,14 +5,61 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SeedVR2 启动中</title>
   <style>
+    /* ===== 与 Web UI 同一套 `--sv-*` token（light 默认，暗色跟随系统） =====
+       启动页在 Python 服务起来之前就要显示，无法加载 style.css，
+       因此在此内联同名 token；取值与 app/integrated_app/static/css/style.css 的
+       :root（共享）/ [data-theme="light"] / [data-theme="dark"] 保持一致。 */
+    :root {
+      color-scheme: light;
+      --sv-primary-400: #7fa37a;
+      --sv-primary-500: #5e7d5a;
+      --sv-primary-hover: #3d5a38;
+      --sv-primary-glow: rgba(69, 99, 63, 0.15);
+      --sv-bg-base: #faf7f2;
+      --sv-surface-2: #f0ebe3;
+      --sv-surface-3: #e7e1d7;
+      --sv-text-primary: #2c2420;
+      --sv-text-secondary: #4a3f38;
+      --sv-text-muted: #6b6159;
+      --sv-text-inverse: #faf7f2;
+      --sv-danger: #9e4638;
+      --sv-shadow-lg: 0 8px 32px rgba(44, 36, 32, 0.12), 0 4px 8px rgba(44, 36, 32, 0.07);
+      --sv-logo-shadow: 0 6px 22px rgba(94, 125, 90, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      --sv-spinner-track: rgba(94, 125, 90, 0.20);
+      --sv-duration-fast: 160ms;
+      --sv-duration-normal: 250ms;
+      --sv-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --sv-primary-400: #a8c9a3;
+        --sv-primary-500: #94b88f;
+        --sv-primary-hover: #b8d4b3;
+        --sv-primary-glow: rgba(148, 184, 143, 0.32);
+        --sv-bg-base: #1e1c19;
+        --sv-surface-2: #302d29;
+        --sv-surface-3: #3a3631;
+        --sv-text-primary: #e8e4de;
+        --sv-text-secondary: #c8c1b9;
+        --sv-text-muted: #a89f96;
+        --sv-text-inverse: #1a1917;
+        --sv-danger: #dd8a7a;
+        --sv-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(0, 0, 0, 0.4);
+        --sv-logo-shadow: 0 6px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+        --sv-spinner-track: rgba(148, 184, 143, 0.22);
+      }
+    }
+
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; }
     body {
       display: flex; flex-direction: column;
       background:
-        radial-gradient(1100px 480px at 50% -12%, rgba(94,125,90,0.12) 0%, rgba(94,125,90,0) 60%),
-        linear-gradient(180deg, #faf7f2 0%, #f4eee4 52%, #efe7da 100%);
-      color: rgba(44,36,32,0.92);
+        radial-gradient(1100px 480px at 50% -12%, var(--sv-primary-glow) 0%, rgba(0, 0, 0, 0) 60%),
+        linear-gradient(180deg, var(--sv-bg-base) 0%, var(--sv-surface-2) 52%, var(--sv-surface-3) 100%);
+      color: var(--sv-text-primary);
       font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
       overflow: hidden;
       user-select: none;
@@ -27,19 +74,20 @@
     }
     .winbar-brand {
       font-size: 12px; letter-spacing: 1.5px;
-      color: rgba(44,36,32,0.42);
+      color: var(--sv-text-muted);
       font-weight: 600;
     }
     .win-controls { margin-left: auto; display: flex; gap: 2px; -webkit-app-region: no-drag; app-region: no-drag; }
     .win-btn {
       width: 36px; height: 30px;
       display: inline-flex; align-items: center; justify-content: center;
-      border: none; background: transparent; color: rgba(44,36,32,0.70);
+      border: none; background: transparent; color: var(--sv-text-secondary);
       border-radius: 6px; cursor: pointer; font-size: 14px;
-      transition: background .15s ease, color .15s ease;
+      transition: background var(--sv-duration-fast) var(--sv-easing-standard),
+                  color var(--sv-duration-fast) var(--sv-easing-standard);
     }
-    .win-btn:hover { background: #e8dfd2; color: #2c2420; }
-    .win-btn-close:hover { background: #c96b5e; color: #fff; }
+    .win-btn:hover { background: var(--sv-surface-3); color: var(--sv-text-primary); }
+    .win-btn-close:hover { background: var(--sv-danger); color: var(--sv-text-inverse); }
     /* 主内容区 */
     .main {
       flex: 1; display: flex; flex-direction: column;
@@ -49,48 +97,53 @@
     .logo-row { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
     .logo-mark {
       width: 52px; height: 52px; border-radius: 13px;
-      background: linear-gradient(145deg, #7aa375 0%, #5e7d5a 100%);
-      box-shadow: 0 6px 22px rgba(94,125,90,0.28), inset 0 1px 0 rgba(255,255,255,0.35);
+      background: linear-gradient(145deg, var(--sv-primary-400) 0%, var(--sv-primary-500) 100%);
+      box-shadow: var(--sv-logo-shadow);
       display: flex; align-items: center; justify-content: center;
     }
     .logo-mark span {
       font-family: Georgia, "Times New Roman", serif;
       font-style: italic; font-size: 30px; font-weight: 700;
-      color: #faf7f2; margin-top: 1px;
+      color: var(--sv-text-inverse); margin-top: 1px;
     }
     .logo-text {
       font-size: 30px; font-weight: 600; letter-spacing: 1px;
-      color: rgba(44,36,32,0.95);
+      color: var(--sv-text-primary);
       font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
     }
     .subtitle {
-      font-size: 13px; color: rgba(92,82,73,0.62);
+      font-size: 13px; color: var(--sv-text-muted);
       letter-spacing: 0.5px; margin-bottom: 34px;
     }
     .spinner {
       width: 38px; height: 38px;
-      border: 3px solid rgba(94,125,90,0.20);
-      border-top-color: #5e7d5a;
+      border: 3px solid var(--sv-spinner-track);
+      border-top-color: var(--sv-primary-500);
       border-radius: 50%;
       animation: spin 0.85s linear infinite;
       margin-bottom: 22px;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .status { font-size: 13px; color: rgba(74,65,57,0.72); min-height: 20px; }
+    .status { font-size: 13px; color: var(--sv-text-secondary); min-height: 20px; }
     .error {
-      color: #b3564a; margin-top: 14px;
+      color: var(--sv-danger); margin-top: 14px;
       font-size: 12.5px; max-width: 420px;
       text-align: center; line-height: 1.7; white-space: pre-wrap;
     }
     .btn {
       margin-top: 18px; padding: 8px 26px;
-      background: #5e7d5a; color: #faf7f2;
+      background: var(--sv-primary-500); color: var(--sv-text-inverse);
       border: none; border-radius: 7px;
       cursor: pointer; font-size: 13px; font-family: inherit;
-      transition: background .15s ease;
+      transition: background var(--sv-duration-fast) var(--sv-easing-standard);
     }
-    .btn:hover { background: #7aa375; }
+    .btn:hover { background: var(--sv-primary-hover); }
     .hidden { display: none; }
+    /* 动效分级：启动环属于进度指示，减少动效偏好下降为静态环（文字状态仍在更新） */
+    @media (prefers-reduced-motion: reduce) {
+      .spinner { animation: none; }
+      .win-btn, .btn { transition: none; }
+    }
   </style>
 </head>
 <body>

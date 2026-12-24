@@ -29,7 +29,16 @@ from app.integrated_app.app_server import create_app
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _APP = _REPO_ROOT / "app" / "integrated_app"
 _TEMPLATES = _APP / "templates"
-_CSS = _APP / "static" / "css" / "style.css"
+_CSS_DIR = _APP / "static" / "css"
+_CSS_LAYERS = ["tokens.css", "base.css", "components.css", "pages.css"]
+
+
+def _read_css() -> str:
+    """C6 分层后按加载顺序拼接全部 CSS 层。"""
+    return "\n".join((_CSS_DIR / name).read_text(encoding="utf-8") for name in _CSS_LAYERS)
+
+
+_CSS = _CSS_DIR / "style.css"
 _JS = _APP / "static" / "js"
 _HARNESS = Path(__file__).resolve().parent / "fixtures" / "visibility_state_machine_harness.js"
 
@@ -88,7 +97,7 @@ class TestNoInlineDisplaySurface:
 
     def test_templates_have_no_inline_display(self):
         offenders = []
-        for f in sorted(_TEMPLATES.glob("*.html")):
+        for f in sorted(_TEMPLATES.rglob("*.html")):
             text = f.read_text(encoding="utf-8")
             for i, line in enumerate(text.splitlines(), 1):
                 for m in _STYLE_ATTR_RE.finditer(line):
@@ -97,13 +106,16 @@ class TestNoInlineDisplaySurface:
         assert offenders == [], "模板仍有内联 display（必须走 .sv-hidden/.sv-vis-*）：\n" + "\n".join(offenders)
 
     def test_ui_js_has_no_style_display(self):
-        """UI JS（app.js / video-compare.js / 模板内联脚本）不得读写 el.style.display"""
+        """UI JS（static/js/**/*.js 与模板）不得读写 el.style.display（注释中提及不算）"""
         offenders = []
-        for f in sorted([_JS / "app.js", _JS / "video-compare.js", *_TEMPLATES.glob("*.html")]):
+        for f in sorted([*_JS.rglob("*.js"), *_TEMPLATES.rglob("*.html")]):
             text = f.read_text(encoding="utf-8")
             for i, line in enumerate(text.splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith(("//", "*", "/*", "<!--")):
+                    continue
                 if _STYLE_DISPLAY_RE.search(line):
-                    offenders.append(f"{f.name}:{i} {line.strip()[:120]}")
+                    offenders.append(f"{f.name}:{i} {stripped[:120]}")
         assert offenders == [], "仍有 style.display 读写，必须改走 SvVisibility：\n" + "\n".join(offenders)
 
 
@@ -111,7 +123,7 @@ class TestCssContract:
     """CSS 面：唯一隐藏机制 + 模式类齐全，且不与既有 !important 打架"""
 
     def test_hidden_class_is_display_none_important(self):
-        css = _CSS.read_text(encoding="utf-8")
+        css = _read_css()
         m = re.search(r"\.sv-hidden\s*\{([^}]*)\}", css)
         assert m, "style.css 缺少 .sv-hidden 规则"
         body = m.group(1)
@@ -119,8 +131,8 @@ class TestCssContract:
         assert body.count("display") == 1, ".sv-hidden 只应声明 display:none"
 
     def test_every_mode_used_by_js_has_a_class(self):
-        css = _CSS.read_text(encoding="utf-8")
-        sources = ", ".join(f.read_text(encoding="utf-8") for f in [_JS / "app.js", *_TEMPLATES.glob("*.html")])
+        css = _read_css()
+        sources = ", ".join(f.read_text(encoding="utf-8") for f in [*_JS.rglob("*.js"), *_TEMPLATES.rglob("*.html")])
         modes = sorted(set(_SHOW_MODE_RE.findall(sources)))
         assert modes, "未在 JS 中找到任何 show(el, '<mode>') 调用，模式类无从校验"
         missing = [m for m in modes if not re.search(rf"\.sv-vis-{re.escape(m)}\s*\{{", css)]
@@ -129,7 +141,7 @@ class TestCssContract:
     def test_compare_card_display_lost_its_important(self):
         """#compareCard 的 display 若带 !important，会压过 .sv-hidden（id 特异性），
         状态机就永远藏不住它——这也是迁移前对比卡"关不掉"的根因。"""
-        css = _CSS.read_text(encoding="utf-8")
+        css = _read_css()
         m = re.search(r"#compareCard\s*\{([^}]*)\}", css)
         assert m, "style.css 缺少 #compareCard 规则"
         display_decls = [ln for ln in m.group(1).splitlines() if "display" in ln]

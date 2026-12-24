@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-register-dragged-path"
+description = "Enables the register_dragged_path command without any pre-configured scope."
+commands.allow = ["register_dragged_path"]
+
+[[permission]]
+identifier = "deny-register-dragged-path"
+description = "Denies the register_dragged_path command without any pre-configured scope."
+commands.deny = ["register_dragged_path"]

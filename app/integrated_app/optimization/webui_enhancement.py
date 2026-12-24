@@ -936,6 +936,14 @@ class UserPreferences:
     # 值 = True 表示用户已经解锁了这组参数，checkbox 允许勾选、不强制推荐值。
     restore_unlock_state: dict[str, bool] = field(default_factory=dict)
 
+    # D7：修复页参数方案预设（单源迁到后端 restore-preferences），
+    # 每个元素形如 {"name": str, "values": {<form_name>: value}}，上限 50 条。
+    restore_presets: list[dict[str, Any]] = field(default_factory=list)
+
+    # D7：用户「保存为默认设置」的整套表单值（与 restore_form_values 分离，
+    # 默认设置用于重置/新会话基线；dict 浅 merge 语义同 restore_form_values）。
+    restore_defaults: dict[str, Any] = field(default_factory=dict)
+
     def to_dict(self) -> dict[str, Any]:
         """转换为字典 (用于序列化)"""
         return {
@@ -963,6 +971,8 @@ class UserPreferences:
             "default_max_resolution": self.default_max_resolution,
             "restore_form_values": dict(self.restore_form_values or {}),
             "restore_unlock_state": dict(self.restore_unlock_state or {}),
+            "restore_presets": [dict(p) for p in (self.restore_presets or []) if isinstance(p, dict)],
+            "restore_defaults": dict(self.restore_defaults or {}),
         }
 
     @classmethod
@@ -972,15 +982,23 @@ class UserPreferences:
         for key, value in data.items():
             if hasattr(prefs, key):
                 # 对 dict 字段做一次拷贝 + 类型规范化 (保留 bool/int/str/None，过滤不可 JSON 序列化对象)
-                if key in ("restore_form_values", "restore_unlock_state") and isinstance(value, dict):
+                if key in ("restore_form_values", "restore_unlock_state", "restore_defaults") and isinstance(
+                    value, dict
+                ):
                     setattr(prefs, key, dict(value))
+                elif key == "restore_presets" and isinstance(value, list):
+                    setattr(prefs, key, [dict(p) for p in value if isinstance(p, dict)])
                 else:
                     setattr(prefs, key, value)
-        # 兜底：老配置没有这两个字段时，保证它们是可变空 dict 不是 None
+        # 兜底：老配置没有这些字段时，保证它们是可变空容器不是 None
         if not isinstance(prefs.restore_form_values, dict):
             prefs.restore_form_values = {}
         if not isinstance(prefs.restore_unlock_state, dict):
             prefs.restore_unlock_state = {}
+        if not isinstance(prefs.restore_presets, list):
+            prefs.restore_presets = []
+        if not isinstance(prefs.restore_defaults, dict):
+            prefs.restore_defaults = {}
         return prefs
 
 
@@ -1179,6 +1197,68 @@ class SettingsPersistence:
             dict(prefs.restore_form_values),
             dict(prefs.restore_unlock_state),
         )
+
+    # ------------------------------------------------------------------
+    # D7：参数方案预设与默认设置的后端单源存取
+    # ------------------------------------------------------------------
+    def get_restore_presets(self) -> list[dict[str, Any]]:
+        """返回已保存的参数方案预设列表（每项 {"name", "values"}）。"""
+        try:
+            prefs = self.load()
+            return [dict(p) for p in (prefs.restore_presets or []) if isinstance(p, dict)]
+        except Exception as e:  # noqa: BLE001
+            logger.debug("加载参数预设失败: %s", e)
+            return []
+
+    def set_restore_presets(self, presets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """整体替换参数方案预设列表（上限 50 条，清洗 name/values）。"""
+        cleaned: list[dict[str, Any]] = []
+        for item in (presets or [])[:50]:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            values = item.get("values")
+            if not isinstance(name, str) or not name.strip() or len(name) > 80:
+                continue
+            if not isinstance(values, dict):
+                continue
+            safe_vals = {
+                k: v
+                for k, v in values.items()
+                if isinstance(k, str) and k and len(k) <= 64 and (v is None or isinstance(v, (bool, int, float, str)))
+            }
+            cleaned.append({"name": name.strip(), "values": safe_vals})
+        prefs = self.load()
+        prefs.restore_presets = cleaned
+        if not self.save(prefs):
+            logger.warning("保存参数预设失败")
+        return [dict(p) for p in cleaned]
+
+    def get_restore_defaults(self) -> dict[str, Any]:
+        """返回「保存为默认设置」的表单值快照。"""
+        try:
+            return dict(self.load().restore_defaults or {})
+        except Exception as e:  # noqa: BLE001
+            logger.debug("加载默认设置失败: %s", e)
+            return {}
+
+    def patch_restore_defaults(self, values: dict[str, Any] | None = None, replace: bool = False) -> dict[str, Any]:
+        """增量合并或整体替换默认设置（浅 merge，键/值白名单同表单值）。"""
+        prefs = self.load()
+        cleaned = {
+            k: v
+            for k, v in (values or {}).items()
+            if isinstance(k, str) and k and len(k) <= 64 and (v is None or isinstance(v, (bool, int, float, str)))
+        }
+        if replace:
+            prefs.restore_defaults = cleaned
+        else:
+            if not isinstance(prefs.restore_defaults, dict):
+                prefs.restore_defaults = {}
+            prefs.restore_defaults.update(cleaned)
+        if not self.save(prefs):
+            logger.warning("保存默认设置失败")
+        return dict(prefs.restore_defaults)
 
 
 # ---------------------------------------------------------------------------

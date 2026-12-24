@@ -257,6 +257,14 @@ fn open_update_dialog(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 打开日志目录（设置页「桌面」分区入口；与托盘菜单「打开日志目录」同一目标目录）。
+#[tauri::command]
+fn open_log_dir(app: AppHandle) -> Result<(), String> {
+    let log_dir = app.state::<Arc<AppPaths>>().log_dir.clone();
+    std::fs::create_dir_all(&log_dir).map_err(|e| format!("创建日志目录失败: {e}"))?;
+    open::that(&log_dir).map_err(|e| format!("打开日志目录失败: {e}"))
+}
+
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle().clone();
 
@@ -529,6 +537,7 @@ fn main() {
             restart_service,
             trigger_check_update,
             open_update_dialog,
+            open_log_dir,
             updater::check_update,
             updater::start_update,
             updater::get_update_state,
@@ -546,10 +555,13 @@ fn main() {
             window::window_request_close,
             window::window_toggle_fullscreen,
             window::window_is_fullscreen,
+            drag_drop::register_dragged_path,
+            drag_drop::get_dragged_file_size,
             drag_drop::read_dragged_file,
             config::get_app_config,
             config::set_notification_sound,
             config::set_close_to_tray,
+            config::set_auto_check_update,
         ])
         .on_window_event({
             let debounce = Arc::new(WindowSaveDebounce(AtomicU64::new(0)));

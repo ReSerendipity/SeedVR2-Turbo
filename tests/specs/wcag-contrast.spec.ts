@@ -141,9 +141,15 @@ test.describe('WCAG 2.1 AA Contrast Compliance', () => {
           // 稳定化：等待字体与渲染稳定，避免对比度检查时元素样式仍在变化导致 flaky
           await page.evaluate(() => document.fonts.ready);
           await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-          // 设置页含异步加载内容，额外等待关键表单元素渲染完成
+          // 设置页含异步加载内容，额外等待关键表单元素渲染完成。
+          // 不能用 waitForSelector：它只看「第一个匹配」是否可见，而首个匹配可能是
+          // 许可横幅里的 #licenseAccept（横幅在设置页不显示时永远等不到）。
           if (pageInfo.path === '/settings') {
-            await page.waitForSelector('input, select, button, [data-testid]', { timeout: 10000 });
+            await page.waitForFunction(
+              () => document.querySelectorAll('input, select, button, [data-testid]').length > 0,
+              undefined,
+              { timeout: 10000 },
+            );
             await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
           }
 
