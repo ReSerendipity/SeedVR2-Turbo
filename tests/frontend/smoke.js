@@ -13,6 +13,7 @@
 //   7. 跨页面 html[lang]/data-theme 一致、导航互链
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 let JSDOM;
 try {
@@ -21,6 +22,23 @@ try {
   console.error('jsdom 未安装。请执行: npm install（package.json 已声明 jsdom devDependency）');
   process.exit(2);
 }
+
+// 每次运行都用当前模板重新渲染离线快照，避免陈旧 _rendered 让冒烟测试假绿
+(function renderCurrentTemplates() {
+    const py = [
+        ['../../.venv/Scripts/python.exe', ['../../scripts/render_pages.py']],
+        ['../../.venv/bin/python', ['../../scripts/render_pages.py']],
+        ['python3', ['../../scripts/render_pages.py']],
+        ['python', ['../../scripts/render_pages.py']],
+    ];
+    for (const [cmd, args] of py) {
+        try {
+            execFileSync(cmd, args, { cwd: __dirname, stdio: 'pipe' });
+            return;
+        } catch (e) { /* 尝试下一个可用解释器 */ }
+    }
+    console.warn('[smoke] 未能重新渲染模板，继续使用已有 _rendered 快照');
+})();
 
 const RENDERED = path.join(__dirname, '_rendered');
 const PAGES = ['restore', 'index', 'history', 'settings'];
@@ -154,7 +172,7 @@ console.log('[history]');
   const d = dom.window.document;
 
   assert(!!$(d, '#btnRefresh') || html.includes('btnRefresh'), '历史页含 #btnRefresh');
-  assert(html.includes('htmx') || $(d, '[hx-get]') || $(d, '[hx-on]'), '历史页含 HTMX 声明（hx-get/hx-on）');
+  assert(!/\bhx-post=/.test(html) && html.includes('/static/js/pages/history.js'), '历史页取消按钮不再使用无 CSRF 的 hx-post');
   assert(!!$(d, 'table') || html.includes('<table'), '历史页含表格结构');
 }
 
@@ -168,7 +186,7 @@ console.log('[settings]');
   assert(inputs.length >= 3, `设置页含 ≥3 个 input/select（实际 ${inputs.length}）`);
   const forms = $$(d, 'form');
   assert(forms.length === 0, '设置页无 <form>（语言/主题改为 select 直绑，改版后不再使用表单）');
-  assert(html.includes('sv-theme') || html.includes('theme'), '设置页含主题相关标记');
+  assert(!!$(d, '#settingsTheme'), '设置页含 #settingsTheme 下拉');
 }
 
 /* ============ restore.html：禁止原生 confirm/prompt（D3 统一弹窗）+ C4 外置接线 ============ */
