@@ -64,9 +64,9 @@ test.describe('System zoom 125% / 150% / 200%', () => {
 });
 
 test.describe('Compare slider touch gestures', () => {
-  // WebKit 不暴露 Touch 构造函数（new Touch 抛 Illegal constructor），无法在页面内合成触摸事件；
-  // 手势逻辑本身与浏览器无关，已由 Chromium / Firefox 验证。
-  test.skip(({ browserName }) => browserName === 'webkit', 'WebKit 不支持 Touch 构造函数合成触摸事件');
+  // WebKit / Firefox 不暴露 Touch 构造函数（Illegal constructor / Touch is not defined），
+  // 无法在页面内合成触摸事件；手势逻辑本身与浏览器无关，已由 Chromium 验证。
+  test.skip(({ browserName }) => browserName !== 'chromium', '仅 Chromium 支持 Touch 构造函数合成触摸事件');
 
   test('single-finger drag moves divider; two-finger pinch zooms; outside touch scrolls page', async ({ page }) => {
     await setupAllMocks(page);
