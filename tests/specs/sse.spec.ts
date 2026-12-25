@@ -202,62 +202,41 @@ test.describe('Server-Sent Events', () => {
   // ----------------------------------------------------------
 
   test('should handle model_status event and update UI', async ({ page }) => {
-    // Mock SSE with a model_status event indicating the model is loaded
+    // 载荷形状必须与后端 model_registry.get_status() 一致
+    // （{ model_loaded, load_in_progress, current_model_size, current_precision, … }）。
+    // 旧用例发的是 { state: 'loaded', model_name }，与真实载荷不匹配却因断言过松
+    // （只查「元素存在」）而恒绿——真机上状态浮窗因此永远停在「初始化中」。
     await page.route('**/api/sse/events', async (route) => {
       await fulfillSse(route, [
         {
           event: 'model_status',
-          data: { state: 'loaded', model_name: 'seedvr2_ema_7b_fp16' },
+          data: {
+            model_loaded: true,
+            load_in_progress: false,
+            current_model_size: '7b',
+            current_precision: 'fp16',
+          },
         },
       ]);
     });
 
     await videoRestorePage.goto();
 
-    // Wait until the model_status SSE event has actually been processed:
-    // the global status bar (#statusModel) must no longer be empty.
-    await expect
-      .poll(
-        () =>
-          page.evaluate(() => {
-            const el = document.getElementById('statusModel');
-            return el?.textContent?.trim() ?? '';
-          }),
-        { timeout: 10000 },
-      )
-      .not.toBe('');
-
-    // Verify the model status badge reflects the loaded state
-    // The UI should update to show the model is loaded
-    const modelStatusText = await page.evaluate(() => {
-      const badge = document.querySelector('.model-status-badge, [data-testid="model-status"]');
-      return badge?.textContent?.trim() || '';
+    // 期望文案 = 当前语言的 status.model_loaded 模板 + 模型名（与 app.js 同一取词源）
+    const expected = await page.evaluate(() => {
+      const tpl = (window.__I18N__ || {})['status.model_loaded'];
+      if (typeof tpl !== 'string') return '';
+      return tpl.replace('{name}', '7b · fp16');
     });
+    expect(expected, 'status.model_loaded 必须已本地化（缺键会返回裸键）').not.toBe('');
+    expect(expected).not.toBe('status.model_loaded');
 
-    // The badge should indicate the model is loaded — verify the SSE event
-    // was processed by checking that the page rendered without errors.
-    // The modelStatusText must be a non-empty string OR the page must show
-    // a model-status indicator element (badge, status text, etc.).
-    const hasModelStatusIndicator = await page.evaluate(() => {
-      const selectors = [
-        '.model-status-badge',
-        '[data-testid="model-status"]',
-        '#modelStatus',
-        '#statusModel',
-        '.sv-model-status',
-        '[data-model-status]',
-      ];
-      for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (el) return true;
-      }
-      return false;
-    });
-    // Either a model status badge exists, or the page has model-related text
-    expect(
-      modelStatusText.length > 0 || hasModelStatusIndicator,
-      'Page should show a model status indicator or model status text after SSE event',
-    ).toBe(true);
+    await expect(page.locator('#statusModel')).toHaveText(expected, { timeout: 10000 });
+
+    // 次生断言：GPU 事件同样走本地化文案，且不得残留硬编码中文前缀
+    const gpuInitial = await page.locator('#statusGpu').textContent();
+    expect(gpuInitial?.trim()).not.toBe('');
+
     const hasErrorToast = await page.evaluate(() => {
       return !!document.querySelector('.sv-toast--error, .toast-error');
     });

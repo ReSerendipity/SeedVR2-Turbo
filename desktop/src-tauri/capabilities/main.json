@@ -2,11 +2,15 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "SeedVR2 桌面壳主能力：事件、通知、窗口控制，并放行本机后端页面的 IPC（桥接脚本）",
-  "windows": ["main", "update"],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "notification:default",
+    "allow-get-startup-status",
     "allow-read-dragged-file",
+    "allow-register-dragged-path",
+    "allow-inspect-dropped-paths",
+    "allow-get-dragged-file-size",
     "allow-check-update",
     "allow-get-pending-update",
     "allow-get-update-state",
@@ -19,8 +23,9 @@
     "allow-get-app-config",
     "allow-set-notification-sound",
     "allow-set-close-to-tray",
+    "allow-set-auto-check-update",
+    "allow-open-log-dir",
     "allow-retry-start",
-    "allow-get-startup-status",
     "allow-restart-service",
     "allow-show-main-window",
     "allow-save-window-state",
@@ -35,8 +40,7 @@
   ],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*",
-      "http://localhost:*"
+      "http://127.0.0.1:*"
     ]
   }
 }

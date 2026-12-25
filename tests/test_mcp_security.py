@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import tempfile
 import types
+from pathlib import Path
 
 import pytest
 
@@ -31,7 +33,9 @@ def _server_with(monkeypatch: pytest.MonkeyPatch, security: dict) -> MCPServer:
     """以给定 runtime.security 段构造 MCPServer（替换 get_app_config）。"""
     cfg = _cfg_stub(security)
     monkeypatch.setattr(config_mod, "get_app_config", lambda *a, **k: cfg)
-    return MCPServer()
+    server = MCPServer()
+    server._audit_path = Path(tempfile.mkdtemp(prefix="mcp-audit-")) / "audit.jsonl"
+    return server
 
 
 def _stub_model_registry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -50,7 +54,7 @@ class TestMCPPolicyLoading:
     def test_default_policy_enables_all_tools(self):
         """config.yaml 缺省白名单为全部 4 个工具（与历史行为一致），预算 30/分钟。"""
         server = MCPServer()
-        assert server._enabled_tools == {"list_tools", "restore", "status", "history"}
+        assert server._enabled_tools == {"list_tools", "restore", "status", "history", "audit"}
         assert server._max_calls_per_minute == 30
 
     def test_security_config_model_defaults(self):
@@ -58,7 +62,7 @@ class TestMCPPolicyLoading:
         from app.integrated_app.config_models import RuntimeSecurityConfig
 
         cfg = RuntimeSecurityConfig()
-        assert set(cfg.mcp_enabled_tools) == {"list_tools", "restore", "status", "history"}
+        assert set(cfg.mcp_enabled_tools) == {"list_tools", "restore", "status", "history", "audit"}
         assert cfg.mcp_max_calls_per_minute == 30
 
     def test_policy_fallback_when_config_load_fails(self, monkeypatch):
@@ -69,7 +73,7 @@ class TestMCPPolicyLoading:
 
         monkeypatch.setattr(config_mod, "get_app_config", boom)
         server = MCPServer()
-        assert server._enabled_tools == {"list_tools", "restore", "status", "history"}
+        assert server._enabled_tools == {"list_tools", "restore", "status", "history", "audit"}
         assert server._max_calls_per_minute == 0
 
     def test_zero_budget_means_unlimited(self, monkeypatch):

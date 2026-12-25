@@ -1,0 +1,170 @@
+{# partials/restore-stage.html — 工作台画布舞台（单/批量 pane、批量进度与结果预览、窄屏主 CTA）（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+        <!-- 画布舞台（单文件） -->
+        <div class="sv2-stage sv-mode-tab-pane active" id="previewArea" data-mode-pane="single">
+            <!-- 上传空态 -->
+            <div class="sv2-pane" id="workflowGuide" data-auto-hide="true">
+                <div class="sv2-guide-inner">
+                    <div class="sv-dropzone" id="restoreUploadZone">
+                        <div class="sv-dropzone-icon"><i class="bi bi-cloud-arrow-up"></i></div>
+                        <div class="sv-dropzone-title">{{ t('restore.upload_hint') }}</div>
+                        <div class="sv-dropzone-hint">{{ t('restore.upload_single_hint') }}</div>
+                        <div class="sv-dropzone-formats">{{ t('restore.supported_formats') }}</div>
+                        <div class="sv-dropzone-fileinfo sv-hidden" id="restoreFileInfo"></div>
+                        <input type="file" id="restoreFileInput" class="sv-hidden"
+                               accept="image/png,image/jpeg,image/jpg,image/bmp,image/webp,video/mp4,video/avi,video/quicktime,video/x-matroska,video/webm,video/x-flv">
+                    </div>
+                    <!-- 最近任务：复用首页 home.recent_tasks 文案与 /api/system/history 接口，
+                         拉到记录后才显示（零历史用户看到的仍是干净落区） -->
+                    <div class="sv2-recent" id="canvasRecentTasks" hidden>
+                        <div class="sv2-recent-head">
+                            <span class="sv2-recent-title">{{ t('home.recent_tasks') }}</span>
+                            <a class="sv2-recent-all" href="/history">{{ t('home.view_all') }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                        </div>
+                        <div class="sv2-recent-grid" id="canvasRecentGrid"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 图片预览（支持缩放 / 拖动 / 双击适配 / 放大镜） -->
+            <div class="sv2-pane sv-hidden" id="imagePreviewContainer">
+                <div class="sv2-preview-stage" id="previewStage">
+                    <div class="sv2-preview-img" id="previewImgWrap"><img id="imagePreview" alt="{{ t('restore.before') }}"></div>
+                    <span class="sv2-hud" id="previewHud">—</span>
+                    <span class="sv2-hint"><kbd>{{ t('common.kbd_wheel') }}</kbd> {{ t('restore.act_zoom') }} · <kbd>{{ t('common.kbd_left_click') }}</kbd> {{ t('restore.act_pan') }} · <kbd>{{ t('common.kbd_double_click') }}</kbd> {{ t('restore.act_fit') }}</span>
+                    <div class="sv2-magnifier" id="previewMagnifier" hidden>
+                        <div class="mg-layer mg-before"></div>
+                        <div class="mg-layer mg-after sv-hidden"></div>
+                    </div>
+                </div>
+                <button type="button" class="sv2-clear-btn" id="btnClearImage" title="{{ t('restore.clear_image') }}"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <!-- 进度 -->
+            <div class="sv2-pane sv-hidden" id="progressCard">
+                <div class="sv2-progress-card">
+                    <div class="sv2-progress-head">
+                        <span class="sv2-progress-stage" id="taskStatus">{{ t('status.processing') }}</span>
+                        <span class="sv2-progress-eta" id="progressEta"></span>
+                        <button type="button" class="sv2-cancel" id="btnCancelRestore" aria-label="{{ t('common.cancel') }}" title="{{ t('restore.cancel_task') }}"><i class="bi bi-x-lg"></i></button>
+                    </div>
+                    <div class="sv2-progress-track"><div class="sv2-progress-bar" id="progressBar"></div></div>
+                    <div class="sv2-progress-meta">
+                        <span class="sv2-progress-pct" id="progressPct">0%</span>
+                        <span class="sv2-progress-detail" id="progressText">{{ t('status.pending') }}</span>
+                        <span class="sv2-progress-frames" id="progressFrames"></span>
+                    </div>
+                    <div class="sv2-progress-sub sv-hidden" id="progressDetail">
+                        <span id="progressFps"></span>
+                        <span id="progressStage"></span>
+                    </div>
+                    <p class="sv2-progress-hint sv-text-xs sv-text-muted">{{ t('restore.refresh_loses_progress', default='刷新或关闭页面会丢失当前任务进度') }}</p>
+                </div>
+            </div>
+
+            <!-- 结果：错误卡 / 视频 / 单图 / 前后对比 -->
+            <div class="sv2-pane sv2-result sv-hidden" id="resultCard">
+                <!-- 失败错误卡 -->
+                <div class="sv2-error-card sv-hidden" id="errorCard">
+                    <div class="sv2-error-icon"><i class="bi bi-exclamation-triangle"></i></div>
+                    <div class="sv2-error-title">{{ t('restore.failed_title') }}</div>
+                    <div class="sv2-error-msg" id="errorMsg"></div>
+                    <button type="button" class="sv2-tb-btn sv2-primary sv2-btn-retry" id="btnRetry"><i class="bi bi-arrow-counterclockwise"></i> {{ t('common.retry') }}</button>
+                </div>
+                <!-- 视频单图查看器 -->
+                <div id="videoPlainViewer" class="sv2-viewer-layer sv-hidden">
+                    <video id="resultVideo" controls class="sv2-result-media"></video>
+                </div>
+                <div id="plainViewer" class="sv2-viewer-layer sv-hidden">
+                    <img id="plainImg" alt="{{ t('restore.after') }}" class="sv2-result-media sv2-result-img">
+                </div>
+                <div id="compareCard" class="sv2-compare-layer sv-hidden">
+                    <div class="sv-compare-viewport sv2-viewport" id="compareViewport" tabindex="0">
+                        <div class="sv-compare-container" id="compareContainer">
+                            <img id="compareBefore" alt="{{ t('restore.before') }}">
+                            <span class="sv-compare-label sv-compare-label-before">{{ t('restore.before') }}</span>
+                            <div class="sv-compare-after" id="compareAfter">
+                                <img id="compareAfterImg" alt="{{ t('restore.after') }}">
+                                <span class="sv-compare-label sv-compare-label-after">{{ t('restore.after') }}</span>
+                            </div>
+                            <div class="sv-compare-slider" id="compareSlider"><i class="bi bi-arrows"></i></div>
+                        </div>
+                        <span class="sv2-hud" id="compareHud">—</span>
+                        <span class="sv2-hint"><kbd>{{ t('common.kbd_wheel') }}</kbd> {{ t('restore.act_zoom') }} · <kbd>{{ t('common.kbd_left_click') }}</kbd> {{ t('restore.act_divider_pan') }} · <kbd>{{ t('common.kbd_double_click') }}</kbd> {{ t('restore.act_fit_one_to_one') }}</span>
+                        <div class="sv2-magnifier" id="compareMagnifier" hidden>
+                            <div class="mg-layer mg-before"></div>
+                            <div class="mg-layer mg-after"></div>
+                        </div>
+                    </div>
+                </div>
+                <!-- 视频前后对比查看器 -->
+                <div id="videoCompareCard" class="sv2-compare-layer sv-hidden">
+                    <div class="sv-compare-viewport sv2-viewport" id="videoCompareViewport" tabindex="0">
+                        <div class="sv-compare-container" id="videoCompareContainer">
+                            <video id="videoCompareBefore" muted loop playsinline></video>
+                            <span class="sv-compare-label sv-compare-label-before">{{ t('restore.before') }}</span>
+                            <div class="sv-compare-after" id="videoCompareAfter">
+                                <video id="videoCompareAfterImg" muted loop playsinline></video>
+                                <span class="sv-compare-label sv-compare-label-after">{{ t('restore.after') }}</span>
+                            </div>
+                            <div class="sv-compare-slider" id="videoCompareSlider"><i class="bi bi-arrows"></i></div>
+                        </div>
+                        <span class="sv2-hud" id="videoCompareHud">—</span>
+                        <span class="sv2-hint"><kbd>{{ t('common.kbd_wheel') }}</kbd> {{ t('restore.act_zoom') }} · <kbd>{{ t('common.kbd_left_click') }}</kbd> {{ t('restore.act_divider_pan') }} · <kbd>{{ t('common.kbd_double_click') }}</kbd> {{ t('restore.act_fit_one_to_one') }} · <kbd>{{ t('common.kbd_space') }}</kbd> {{ t('restore.act_play_pause') }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 批量面板 -->
+        <div class="sv2-batch-pane sv-mode-tab-pane" data-mode-pane="batch">
+            <div class="sv2-batch-head">
+                <span class="sv2-batch-title">{{ t('restore.batch_title') }}</span>
+                <span class="sv-badge sv-badge-info">{{ t('restore.folder_mode') }}</span>
+            </div>
+            <details class="sv2-allow-dirs" id="allowDirsPanel">
+                <summary class="sv2-allow-dirs-summary">
+                    <i class="bi bi-shield-check"></i> {{ t('restore.allow_dirs_title') }}
+                </summary>
+                <div class="sv2-allow-dirs-body" id="allowDirsList">
+                    <div class="sv-text-xs sv-text-muted"><span class="sv-spinner sv-spinner-sm"></span> {{ t('restore.allow_dirs_loading') }}</div>
+                </div>
+            </details>
+            <div id="folderScanResults" class="sv2-scan-results"></div>
+            <!-- 未扫描时的引导空态：#folderScanResults 为空时由 CSS 显示，一旦有结果自动让位 -->
+            <div class="sv2-batch-empty" aria-live="polite">
+                <div class="sv2-batch-empty-icon"><i class="bi bi-folder2-open"></i></div>
+                <div class="sv2-batch-empty-title">{{ t('restore.please_scan_folder') }}</div>
+                <div class="sv2-batch-empty-desc">{{ t('restore.batch_tip') }}</div>
+            </div>
+            <div class="sv2-batch-progress sv-hidden" id="batchProgressCard">
+                <div class="sv2-batch-progress-head">
+                    <span id="batchProgressTitle">{{ t('video.batch_progress') }}</span>
+                    <span class="sv2-batch-pct" id="batchPercentText">0%</span>
+                    <span id="batchStatus" class="sv-badge sv-badge-processing">{{ t('status.processing') }}</span>
+                    <button type="button" class="sv-btn sv-btn-outline sv-btn-sm sv-hidden" id="btnRetryBatch" hidden><i class="bi bi-arrow-repeat"></i> {{ t('common.retry') }}</button>
+                    <button type="button" class="sv2-cancel" id="btnCancelBatch" aria-label="{{ t('common.cancel') }}" title="{{ t('restore.cancel_batch_task') }}"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="sv2-progress-track"><div class="sv2-progress-bar" id="batchProgressBar"></div></div>
+                <div id="batchCurrentFile" class="sv2-batch-cur sv-hidden"><i class="bi bi-file-earmark-play"></i> <span></span></div>
+                <div class="sv2-batch-stats">
+                    <span id="batchProgressText">--</span>
+                    <span class="sv2-batch-ok">{{ t('restore.batch_success') }} <span id="batchCompleted">0</span></span>
+                    <span class="sv2-batch-fail">{{ t('restore.batch_failed') }} <span id="batchFailed">0</span></span>
+                    <span id="batchEta" class="sv2-batch-eta"></span>
+                </div>
+                <!-- 批量结果预览（D6）：完成后逐条列出产物缩略图 + 前后对比入口 -->
+                <div class="sv2-batch-results sv-hidden" id="batchResults">
+                    <div class="sv2-batch-results-title">{{ t('restore.batch_results') }}</div>
+                    <div class="sv2-batch-results-grid" id="batchResultsGrid"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 窄屏（≤1100px）主 CTA（B15）：参数侧栏此时是默认收起的抽屉，
+             提交入口必须留在画布区，否则「选完文件 → 展开抽屉 → 才能开始」是必经路径。
+             桌面宽度下整条隐藏（侧栏内主按钮仍是唯一入口）。 -->
+        <div class="sv2-canvas-cta" id="canvasPrimaryCta">
+            <button type="button" class="sv-btn sv-btn-primary sv2-canvas-cta-btn" id="btnStartRestoreCta">
+                <i class="bi bi-play-fill"></i> {{ t('restore.upload_and_restore') }}
+            </button>
+        </div>

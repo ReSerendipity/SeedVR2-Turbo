@@ -35,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [chromium-desktop, firefox-desktop, webkit-desktop]
+        # chromium-mobile 是「移动 project 必须进 CI」的兜底（前端报告 B16）：
+        # 桌面-only 矩阵曾让 104 条 tablet/mobile 失败长期不可见。
+        project: [chromium-desktop, firefox-desktop, webkit-desktop, chromium-mobile]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -48,7 +50,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: tests/package-lock.json
 
@@ -85,6 +87,13 @@ jobs:
         run: |
           curl --retry 30 --retry-delay 2 --retry-connrefused \
             http://127.0.0.1:7870/api/system/health
+
+      - name: Frontend static gates (ESLint no-undef / stylelint / smoke + bridge unit)
+        run: |
+          cd tests
+          npm run lint:js
+          npm run lint:css
+          npm run test:frontend
 
       # Visual regression: baselines are committed win32 PNGs, compared with
       # spec-level maxDiffPixelRatio: 0.01 tolerance for cross-OS rendering

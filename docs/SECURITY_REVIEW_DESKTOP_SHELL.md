@@ -24,8 +24,8 @@
 
 | # | 级别 | 发现 | 处置 | 状态 |
 |---|---|---|---|---|
-| D-1 | Low | `tauri.conf.json` 的 `app.security.csp: null`——Tauri 层 CSP 关闭 | **核实后关闭**：主窗口创建后即 `navigate()` 到后端 `http://127.0.0.1:{port}`（window.rs:42），实际内容由后端 HTTP 头 CSP（per-request nonce）保护；tauri csp 仅作用于 tauri:// 内部资产（启动占位页，瞬时存在）。改动收益为零且有破坏占位页风险 | 已关闭（不适用） |
-| D-2 | Low | `withGlobalTauri: true` 暴露 `window.__TAURI__` 全局 API | **核实后保留**：占位页 `index.html:58,62-63` 实际消费 `window.__TAURI__`（重试按钮 invoke + startup-status 事件监听）；远程后端页面本就经 initialization_script 获得 `__TAURI_INTERNALS__`，全局不新增暴露面 | 已关闭（必需项） |
+| D-1 | Low | `tauri.conf.json` 的 `app.security.csp: null`——Tauri 层 CSP 关闭 | **已修复（2026-12-25）**：启动页样式/脚本外置为 `splash.css`/`splash.js`，`app.security.csp` 收紧为 `script-src 'self'; style-src 'self'`（无 unsafe-inline），仅作用于本地自定义协议页；远端后端页继续由 HTTP 头 CSP 保护 | 已关闭（已修复） |
+| D-2 | Low | `withGlobalTauri: true` 暴露 `window.__TAURI__` 全局 API | **已修复（2026-12-25）**：改为 `false`；启动页与桥接统一使用核心 `__TAURI_INTERNALS__`（`invoke` / `transformCallback` / `plugin:event|listen`），消除便利全局包装类的额外暴露面 | 已关闭（已修复） |
 | D-3 | Info | 更新端点 `releases/latest/download/shell-update.json` 的 latest 漂移 | **核实后关闭（评审自我修正）**：latest 语义与文件名无关，改名 `-stable` 不解决问题——Tauri updater 的标准形态即 latest 指针，回滚控制面在服务端（重发布/删除 Release 资产即可收回）；`pubkey` 已钉版，未签名产物不可激活。发布检查清单已注明回滚路径 | 已关闭（设计即如此） |
 | D-4 | Info | 拖拽读取无大小上限 | **部分误报修正 + 实际加固**：200MB 上限早已存在（原 drag_drop.rs:61），但检查位于 `fs::read` 之后（保护响应体而非进程内存）。本轮抽出 `validate_dragged_file`（metadata 先查、超限拒绝发生在读取之前）+ 新增 Rust 单测（目录/正常/不存在三态）。>200MB 正向分支无法在单测构造（不造 200MB 临时文件），以常量与逻辑审查背书 | 已完成（`desktop/src-tauri/src/drag_drop.rs`） |
 

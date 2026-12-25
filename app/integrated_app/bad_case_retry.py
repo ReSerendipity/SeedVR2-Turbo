@@ -65,6 +65,9 @@ class RetryStrategy(Enum):
 
 
 # OOM 相关错误关键词（不区分大小写）
+# P2-9：不得包含 "alloc" / "runtimeerror: cuda" 这类宽泛词——它们会把
+# 「CUDA error: device-side assert」「分配失败」等非 OOM 失败误判成 OOM 并触发降级重试。
+# 真实 OOM 文案（CUDA/HIP/中文显存不足）以及 MemoryError 异常类名（"memoryerror"）已覆盖。
 _OOM_KEYWORDS = (
     "out of memory",
     "cuda oom",
@@ -72,9 +75,7 @@ _OOM_KEYWORDS = (
     "no available memory",
     "memory_error",
     "memoryerror",
-    "alloc",
     "hip out of memory",
-    "runtimeerror: cuda",
     "显存不足",  # 引擎侧中文错误消息（result.error / MemoryError 消息）
 )
 
@@ -89,9 +90,10 @@ _RAM_GUARD_KEYWORDS = (
 )
 
 # 网络/瞬态错误关键词
+# P2-9：去掉宽泛的 "timeout"（本地文件/子进程超时也会命中并被当成网络抖动重试），
+# 保留 "timed out" 等明确表述
 _NETWORK_KEYWORDS = (
     "connection",
-    "timeout",
     "timed out",
     "socket",
     "network",
@@ -518,14 +520,16 @@ async def retry_with_bad_case_detection(
             logger.warning("[BadCaseRetry] 尝试 %d/%d 结果失败: %s", attempt + 1, cfg.max_retries + 1, reason)
 
             if attempt == cfg.max_retries:
-                # 重试耗尽：优雅降级，返回当前结果
-                logger.warning("[BadCaseRetry] 重试耗尽 (%d 次)，接受当前结果", cfg.max_retries)
+                # P2-9：重试耗尽必须返回失败（保留最后一次 result 供调用方读取 error）。
+                # 历史实现返回 success=True 只靠下游再查 result.success 兜底，任何
+                # 只看 RetryResult.success 的消费者都会把失败任务当成成功。
+                logger.warning("[BadCaseRetry] 重试耗尽 (%d 次)，返回最后一次失败结果", cfg.max_retries)
                 return RetryResult(
-                    success=True,  # 优雅降级
+                    success=False,
                     result=result,
                     attempts=attempt + 1,
                     final_params=current_params,
-                    failure_reason=f"重试耗尽，接受低质量输出: {reason}",
+                    failure_reason=f"重试耗尽: {reason}",
                     degraded=state.degraded,
                 )
 

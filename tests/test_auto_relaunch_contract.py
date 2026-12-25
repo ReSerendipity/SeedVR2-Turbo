@@ -10,10 +10,13 @@ def _read(rel: str) -> str:
 
 
 def test_rust_passes_relaunch_flag():
-    src = _read("desktop/src-tauri/src/updater.rs")
-    assert '"/RELAUNCH"' in src, "更新器未向安装器传 /RELAUNCH 标志"
-    assert '"/S"' in src, "更新器未传 /S 静默标志"
-    assert "std::process::exit(0)" in src, "更新器未有序退出"
+    # 生产路径：updater.rs 退出 → family_update.ps1 助手以 '/S','/RELAUNCH' 启动 NSIS。
+    # 旧 updater.rs::launch_installer 死代码已删（B17），契约锚定真实执行处而非死代码。
+    updater = _read("desktop/src-tauri/src/updater.rs")
+    helper = _read("desktop/src-tauri/src/family_update.rs")
+    assert "'/RELAUNCH'" in helper, "更新助手未向安装器传 /RELAUNCH 标志"
+    assert "'/S'" in helper, "更新助手未传 /S 静默标志"
+    assert "std::process::exit(0)" in updater, "更新器未有序退出"
 
 
 def test_nsis_detects_relaunch_and_execs_app():
@@ -24,8 +27,10 @@ def test_nsis_detects_relaunch_and_execs_app():
 
 def test_frontend_announces_auto_restart():
     js = _read("desktop/src/desktop-bridge.js")
+    updater = _read("desktop/src-tauri/src/updater.rs")
     assert 'listen("update-installing"' in js, "前端未监听 update-installing"
-    assert "自动完成更新并重新启动" in js, "前端提示未说明会自动重启"
+    # 提示文案由 updater.rs 的 update-installing 事件下发，desktop-bridge.js 渲染 r.message（B14 class 化）
+    assert "自动完成更新并重新启动" in updater, "update-installing 事件未提示会自动重启"
 
 
 def test_ci_verify_workflow_exists():

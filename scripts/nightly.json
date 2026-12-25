@@ -1,0 +1,16 @@
+{
+  "project": "SeedVR2-Turbo",
+  "weights": [
+    "model/ema_vae_fp16.safetensors",
+    "model/seedvr2_3b_mxfp8.safetensors"
+  ],
+  "command": [],
+  "samples": [],
+  "repeats": 3,
+  "timeout_sec": 600,
+  "metrics": [
+    "psnr",
+    "ssim"
+  ],
+  "issue_repo": "ReSerendipity/SeedVR2-Turbo"
+}

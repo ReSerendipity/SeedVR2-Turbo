@@ -265,6 +265,9 @@ class TestQueueFullRejection:
         monkeypatch.setattr(app.state, "task_queue", _FullQueue())
         # CI 无 GPU 环境下 GPU 能力检查先行 503，用桩替换保证覆盖到队列满语义
         monkeypatch.setattr(upload_module, "gpu_manager", _StubGPU())
+        # 显存预检同样会先行 503（本机真实显存被占用时），这里只测队列满语义，
+        # 让预检 fail-open 以免抢在队列提交点之前返回显存不足。
+        monkeypatch.setattr(upload_module, "vram_preflight_gate", lambda *a, **k: None)
 
         buf = BytesIO()
         Image.new("RGB", (4, 4)).save(buf, format="PNG")

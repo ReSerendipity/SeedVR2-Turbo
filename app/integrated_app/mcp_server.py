@@ -31,10 +31,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,204 @@ logger = logging.getLogger(__name__)
 MCP_PROTOCOL_VERSION = "2024-11-05"
 MCP_SERVER_NAME = "seedvr2"
 MCP_SERVER_VERSION = "1.0.0"
+
+# ---------------------------------------------------------------------------
+# 本机 HTTP 服务桥接（P3-e：MCP stdio 进程无进程内引擎，经本机 API 收敛进 TaskQueue）
+# ---------------------------------------------------------------------------
+
+_MCP_HTTP_TIMEOUT_SECONDS = 30.0
+_MCP_RESTORE_SUBMIT_TIMEOUT_SECONDS = 60.0
+_MCP_RESTORE_POLL_TIMEOUT_SECONDS = 3600.0
+_MCP_RESTORE_POLL_INTERVAL_SECONDS = 1.0
+
+
+def _service_base_url() -> str:
+    """本机 SeedVR2 HTTP 服务基址（取自 config.yaml 的 server.host/port）。
+
+    Returns:
+        形如 ``http://127.0.0.1:7870`` 的基址；配置不可读时回退默认值。
+    """
+    try:
+        from app.integrated_app.config import load_config
+
+        server_cfg = (load_config(strict=False) or {}).get("server", {}) or {}
+        host = str(server_cfg.get("host") or "127.0.0.1")
+        if host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        port = int(server_cfg.get("port") or 7870)
+        return f"http://{host}:{port}"
+    except Exception:  # noqa: BLE001 — 配置不可读时回退默认地址
+        return "http://127.0.0.1:7870"
+
+
+def _http_call(
+    method: str,
+    url: str,
+    *,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = _MCP_HTTP_TIMEOUT_SECONDS,
+) -> tuple[int, bytes, Any]:
+    """最小 stdlib HTTP 调用（不引入第三方依赖，MCP stdio 进程可直接用）。
+
+    Args:
+        method: HTTP 方法。
+        url: 完整 URL。
+        body: 请求体字节。
+        headers: 请求头。
+        timeout: 超时秒数。
+
+    Returns:
+        (status_code, body_bytes, headers_message) 三元组。
+    """
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(), resp.headers
+    except urllib.error.HTTPError as exc:
+        try:
+            data = exc.read()
+        finally:
+            exc.close()
+        return exc.code, data, exc.headers
+
+
+def _service_post_headers(base_url: str) -> dict[str, str]:
+    """构造面向本机服务的非安全请求头：CSRF double-submit +（可选）BasicAuth。
+
+    CSRF token 通过 GET ``/api/system/health`` 触发中间件补种 cookie 获取；
+    取不到时不带 CSRF 头（与服务端「CSRF 关闭」档位兼容，与桌面壳同款自适应策略）。
+
+    Args:
+        base_url: 服务基址。
+
+    Returns:
+        可直接用于 POST 的请求头字典。
+    """
+    import base64
+    import re as _re
+
+    headers: dict[str, str] = {}
+    user = os.environ.get("SEEDVR2_AUTH_USERNAME", "").strip()
+    password = os.environ.get("SEEDVR2_AUTH_PASSWORD", "").strip()
+    if user and password:
+        token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+        headers["Authorization"] = f"Basic {token}"
+    try:
+        _status, _body, resp_headers = _http_call("GET", f"{base_url}/api/system/health", headers=headers, timeout=5.0)
+    except Exception:  # noqa: BLE001 — 健康检查失败不阻断，后续 POST 会给出连接错误
+        return headers
+    cookies = resp_headers.get_all("Set-Cookie") if hasattr(resp_headers, "get_all") else None
+    for cookie in cookies or []:
+        match = _re.search(r"csrf_token=([^;]+)", cookie)
+        if match:
+            csrf = match.group(1)
+            headers["Cookie"] = f"csrf_token={csrf}"
+            headers["X-CSRF-Token"] = csrf
+            break
+    return headers
+
+
+def submit_restore_via_service(
+    media_path: str,
+    *,
+    resolution: int = 2160,
+    seed: int = 1373201197,
+    model_size: str | None = None,
+    base_url: str | None = None,
+    poll_timeout: float | None = None,
+) -> dict[str, Any]:
+    """经本机 HTTP 服务提交修复任务并轮询到终态（MCP stdio 进程的正路，P3-e）。
+
+    走 ``POST /api/restore/``（file_path 模式）进入 TaskQueue 单 worker 串行队列，
+    与 WebUI 任务共享队列、PathGuard 校验、历史落账与重试降级；随后轮询
+    ``GET /api/restore/{task_id}/result`` 直到 completed/failed/cancelled。
+
+    Args:
+        media_path: 输入媒体路径（服务端仍会再过一遍 PathGuard）。
+        resolution: 输出分辨率。
+        seed: 随机种子。
+        model_size: 模型尺寸（3b/7b/7b_sharp），映射为表单 dit_model。
+        base_url: 服务基址；None 时读配置。
+        poll_timeout: 轮询总超时（秒）；None 时用默认值。
+
+    Returns:
+        与进程内路径同形的结果字典（success/output_path/processing_time/media_type/task_id）。
+    """
+    import time as _time
+    import urllib.parse
+
+    base = (base_url or _service_base_url()).rstrip("/")
+    headers = _service_post_headers(base)
+    form_data: dict[str, str] = {
+        "file_path": media_path,
+        "task_type": "auto",
+        "resolution": str(resolution),
+        "seed": str(seed),
+    }
+    if model_size:
+        form_data["dit_model"] = str(model_size)
+    headers["Content-Type"] = "application/x-www-form-urlencoded"
+    try:
+        status, body, _h = _http_call(
+            "POST",
+            f"{base}/api/restore/",
+            body=urllib.parse.urlencode(form_data).encode(),
+            headers=headers,
+            timeout=_MCP_RESTORE_SUBMIT_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 — 连接失败转为可读消息
+        return {
+            "success": False,
+            "message": f"无法连接本机 SeedVR2 服务（{base}），请先启动应用/服务后重试: {exc}",
+        }
+    try:
+        payload = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        payload = {}
+    if status != 200 or not payload.get("success"):
+        err = ((payload.get("error") or {}).get("message")) or f"HTTP {status}"
+        return {"success": False, "message": f"提交修复任务失败: {err}"}
+    data = payload.get("data") or {}
+    task_id = data.get("task_id")
+    if not task_id:
+        return {"success": False, "message": "服务未返回 task_id"}
+
+    deadline = _time.monotonic() + (poll_timeout or _MCP_RESTORE_POLL_TIMEOUT_SECONDS)
+    while _time.monotonic() < deadline:
+        try:
+            rstatus_code, rbody, _rh = _http_call("GET", f"{base}/api/restore/{task_id}/result", headers=headers)
+            rpayload = json.loads(rbody.decode("utf-8", errors="replace")) if rstatus_code == 200 else {}
+        except Exception:  # noqa: BLE001 — 轮询瞬断重试
+            _time.sleep(_MCP_RESTORE_POLL_INTERVAL_SECONDS)
+            continue
+        rdata = rpayload.get("data") or {}
+        rstatus = rdata.get("status")
+        if rstatus == "completed":
+            return {
+                "success": True,
+                "output_path": rdata.get("output_path"),
+                "processing_time": float(rdata.get("processing_time") or 0.0),
+                "media_type": data.get("task_type") or "unknown",
+                "task_id": task_id,
+                "job_id": task_id,
+            }
+        if rstatus in ("failed", "cancelled"):
+            return {
+                "success": False,
+                "message": rdata.get("error") or f"任务状态: {rstatus}",
+                "task_id": task_id,
+                "job_id": task_id,
+            }
+        _time.sleep(_MCP_RESTORE_POLL_INTERVAL_SECONDS)
+    return {
+        "success": False,
+        "message": f"等待任务 {task_id} 完成超时（{poll_timeout or _MCP_RESTORE_POLL_TIMEOUT_SECONDS:.0f}s）",
+        "task_id": task_id,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -63,12 +264,14 @@ class MCPTool:
         description: 工具描述（供 LLM 理解用途）。
         input_schema: JSON Schema 定义输入参数。
         handler: 异步处理函数。
+        risk: 风险级别：read（只读）/ write（会创建或修改产物）。
     """
 
     name: str
     description: str
     input_schema: dict[str, Any]
     handler: Any
+    risk: str = "read"
 
 
 @dataclass
@@ -137,6 +340,7 @@ class MCPServer:
         self._register_default_tools()
         self._enabled_tools, self._max_calls_per_minute = self._load_mcp_policy()
         self._call_times: deque[float] = deque()
+        self._audit_path = self._load_audit_path()
 
     def _register_default_tools(self) -> None:
         """注册默认的 SeedVR2 相关工具。"""
@@ -187,6 +391,7 @@ class MCPServer:
                     "required": ["media_path"],
                 },
                 handler=self._handle_restore,
+                risk="write",
             )
         )
 
@@ -222,6 +427,29 @@ class MCPServer:
                     },
                 },
                 handler=self._handle_history,
+            )
+        )
+
+        self.register_tool(
+            MCPTool(
+                name="audit",
+                description="查询 MCP 工具调用审计日志；可按 job_id/task_id 过滤，最多返回 200 条。",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "job_id": {
+                            "type": "string",
+                            "description": "任务 ID（restore 结果或历史任务 ID）；缺省返回最近调用",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "返回条数上限，默认 50，最大 200",
+                            "default": 50,
+                        },
+                    },
+                },
+                handler=self._handle_audit,
+                risk="read",
             )
         )
 
@@ -266,6 +494,92 @@ class MCPServer:
             return True
         window.append(now)
         return False
+
+    def _load_audit_path(self) -> Path:
+        """审计日志路径：配置相对路径按项目根目录解析。"""
+        raw = "data/mcp_audit.jsonl"
+        try:
+            from app.integrated_app.config import get_app_config
+
+            security = get_app_config().runtime.security
+            raw = str(getattr(security, "mcp_audit_log", raw) or raw)
+        except Exception as exc:  # noqa: BLE001 - 审计配置不可用不阻断 MCP
+            logger.warning(f"[MCP] 读取审计日志路径失败，回退默认: {exc}")
+        path = Path(raw)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[2] / path
+        return path
+
+    def _audit(
+        self,
+        *,
+        tool_name: str,
+        risk: str,
+        request_id: Any,
+        arguments: Any,
+        status: str,
+        job_id: str | None = None,
+        call_id: str | None = None,
+        error: str | None = None,
+        duration_ms: int = 0,
+    ) -> None:
+        """追加一条 JSONL 审计记录；只记参数键名，不落完整路径/文本。"""
+        record = {
+            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+            "tool": tool_name,
+            "risk": risk,
+            "request_id": None if request_id is None else str(request_id),
+            "status": status,
+            "job_id": job_id or None,
+            "call_id": call_id or None,
+            "argument_keys": sorted(arguments) if isinstance(arguments, dict) else [],
+            "duration_ms": max(0, int(duration_ms)),
+        }
+        if error:
+            record["error"] = error[:500]
+        try:
+            self._audit_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._audit_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            logger.warning(f"[MCP] 审计日志写入失败: {exc}")
+
+    def _read_audit(self, job_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """读取审计日志，按 job_id 过滤，返回最近 limit 条（新→旧）。"""
+        if not self._audit_path.is_file():
+            return []
+        records: list[dict[str, Any]] = []
+        try:
+            with open(self._audit_path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if job_id and str(job_id) not in (
+                        str(item.get("job_id") or ""),
+                        str(item.get("call_id") or ""),
+                    ):
+                        continue
+                    records.append(item)
+        except OSError as exc:
+            logger.warning(f"[MCP] 审计日志读取失败: {exc}")
+            return []
+        return list(reversed(records[-limit:]))
+
+    async def _handle_audit(self, job_id: str | None = None, limit: int = 50, **kwargs: Any) -> dict[str, Any]:
+        """审计查询工具：按 job 过滤，最多 200 条。"""
+        limit = max(1, min(int(limit), 200))
+        records = self._read_audit(job_id=job_id, limit=limit)
+        return {
+            "records": records,
+            "count": len(records),
+            "job_id": job_id or None,
+            "audit_log": str(self._audit_path),
+        }
 
     def register_tool(self, tool: MCPTool) -> None:
         """注册一个 MCP 工具。
@@ -352,6 +666,13 @@ class MCPServer:
                     "name": tool.name,
                     "description": tool.description,
                     "inputSchema": tool.input_schema,
+                    "riskLevel": tool.risk,
+                    "annotations": {
+                        "readOnlyHint": tool.risk == "read",
+                        "destructiveHint": tool.risk == "write",
+                        "idempotentHint": False,
+                        "openWorldHint": False,
+                    },
                 }
             )
 
@@ -373,6 +694,14 @@ class MCPServer:
         arguments = request.params.get("arguments", {})
 
         if tool_name not in self._tools:
+            self._audit(
+                tool_name=str(tool_name or ""),
+                risk="unknown",
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="unknown_tool",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -383,6 +712,14 @@ class MCPServer:
 
         # 权限登记（评估 P1#1）：不在 runtime.security.mcp_enabled_tools 白名单内的工具拒绝调用
         if tool_name not in self._enabled_tools:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=self._tools[tool_name].risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="tool_disabled",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -393,6 +730,14 @@ class MCPServer:
 
         # 调用预算（评估 P1#1）：滑动 60s 窗口限频，超出 runtime.security.mcp_max_calls_per_minute 拒绝
         if self._budget_exceeded():
+            self._audit(
+                tool_name=str(tool_name),
+                risk=self._tools[tool_name].risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="rejected",
+                error="budget_exceeded",
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -404,9 +749,30 @@ class MCPServer:
                 },
             )
 
+        if not isinstance(arguments, dict):
+            arguments = {}
         tool = self._tools[tool_name]
+        call_id = f"mcp-{time.time_ns():x}"
+        started = time.perf_counter()
         try:
             result = await tool.handler(**arguments)
+            job_id = None
+            if isinstance(result, dict):
+                job_id = result.get("job_id") or result.get("task_id")
+            if not job_id:
+                job_id = arguments.get("job_id") or arguments.get("task_id")
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="ok",
+                job_id=str(job_id) if job_id else call_id,
+                call_id=call_id,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+            if isinstance(result, dict):
+                result = {**result, "_mcp_call_id": call_id}
             return MCPResponse(
                 id=request.id,
                 result={
@@ -419,6 +785,17 @@ class MCPServer:
                 },
             )
         except TypeError as e:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="error",
+                job_id=call_id,
+                call_id=call_id,
+                error=f"invalid_arguments: {e}",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -427,6 +804,17 @@ class MCPServer:
                 },
             )
         except Exception as e:
+            self._audit(
+                tool_name=str(tool_name),
+                risk=tool.risk,
+                request_id=request.id,
+                arguments=arguments,
+                status="error",
+                job_id=call_id,
+                call_id=call_id,
+                error=f"{type(e).__name__}: {e}",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
             return MCPResponse(
                 id=request.id,
                 error={
@@ -452,6 +840,7 @@ class MCPServer:
                 {
                     "name": tool.name,
                     "description": tool.description,
+                    "riskLevel": tool.risk,
                 }
                 for tool in self._tools.values()
                 if tool.name in self._enabled_tools
@@ -480,23 +869,40 @@ class MCPServer:
     ) -> dict[str, Any]:
         """图像/视频修复工具处理函数。
 
-        延迟导入引擎相关模块，通过 model_registry 获取当前引擎实例，
-        按扩展名分发到 infer_image / infer_video。
+        两条路径（P3-e）：
+        1. 进程内已加载引擎（嵌入式/测试）：直接按扩展名分发到 infer_image / infer_video；
+        2. 无进程内引擎（MCP stdio 进程的常态）：经本机 HTTP 服务 ``POST /api/restore/``
+           提交（走 TaskQueue 单 worker 串行队列 + 历史落账 + PathGuard 复验），轮询到终态。
 
         Args:
             media_path: 输入媒体文件绝对路径。
-            model_size: 模型尺寸（3b/7b/7b_sharp）。
+            model_size: 模型尺寸（3b/7b/7b_sharp），服务模式下映射为表单 dit_model。
             resolution: 输出分辨率。
             seed: 随机种子。
-            output_dir: 输出目录（可选，默认 outputs/<image|video>）。
+            output_dir: 输出目录（仅进程内引擎路径支持；服务模式不支持自定义）。
 
         Returns:
-            包含修复结果的字典。
+            包含修复结果的字典（success/output_path/processing_time/media_type/task_id）。
         """
         try:
             import os
 
-            from app.integrated_app.routes.restore.common import detect_media_type
+            from fastapi import HTTPException
+
+            from app.integrated_app.config import load_config
+            from app.integrated_app.routes.restore.common import assert_allowed_local_path, detect_media_type
+
+            # P0：MCP 入口与 HTTP 入口共用同一份路径白名单（runtime.security.allowed_base_dirs），
+            # 否则 MCP 工具会成为绕过 PathGuard 读取任意本地文件并写产物的旁路
+            mcp_config = load_config(strict=False)
+            try:
+                assert_allowed_local_path(media_path, mcp_config, message="不允许访问该路径（不在允许的目录范围内）")
+                if output_dir:
+                    assert_allowed_local_path(
+                        output_dir, mcp_config, message="不允许写入该路径（不在允许的目录范围内）"
+                    )
+            except HTTPException as exc:
+                return {"success": False, "message": str(exc.detail)}
 
             media_type = detect_media_type(os.path.splitext(media_path)[1])
             if media_type is None:
@@ -509,10 +915,21 @@ class MCPServer:
 
             engine = model_registry.get_engine()
             if engine is None:
-                return {
-                    "success": False,
-                    "message": "引擎实例不可用（模型未加载），请先通过 WebUI 或服务加载模型",
-                }
+                # P3-e：MCP stdio 进程与 HTTP 服务不同进程，进程内通常没有已加载引擎
+                # （历史实现在此直接失败，工具形同虚设）。收敛路径：经本机 HTTP API 提交，
+                # 走 TaskQueue 单 worker 串行队列 + 历史落账 + PathGuard 复验，再轮询到终态。
+                if output_dir:
+                    return {
+                        "success": False,
+                        "message": "经本机服务提交时不支持自定义 output_dir（产物统一写入 outputs/）",
+                    }
+                return await asyncio.to_thread(
+                    submit_restore_via_service,
+                    media_path,
+                    resolution=resolution,
+                    seed=seed,
+                    model_size=model_size,
+                )
 
             base_dir = output_dir or os.path.join(os.getcwd(), "outputs")
             out_dir = os.path.join(base_dir, media_type)

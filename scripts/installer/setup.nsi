@@ -20,6 +20,14 @@ BrandingText "SeedVR2"
   !define APP_VERSION "2.0.4"
 !endif
 !define DATA_PREFIX "SeedVR2-Data.7z"
+!define UPDATE_RESULT "$APPDATA\SeedVR2\updates\${APP_VERSION}\installer-result-${APP_VERSION}.json"
+
+!macro WriteFamilyUpdateResult SUCCESS MESSAGE
+  CreateDirectory "$APPDATA\SeedVR2\updates\${APP_VERSION}"
+  FileOpen $9 "${UPDATE_RESULT}" w
+  FileWrite $9 '{"success":${SUCCESS},"message":"${MESSAGE}","version":"${APP_VERSION}"}'
+  FileClose $9
+!macroend
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SeedVR2"
 ; 图标路径相对 setup.nsi 所在目录（scripts/installer/），克隆后无需改路径即可编译；
 ; 也可用 makensis -DAPP_ICON=... 覆盖
@@ -162,6 +170,7 @@ Section "SeedVR2 桌面版" SEC_APP
   ; 校验数据分卷存在
   ${IfNot} ${FileExists} "$TOOLSDIR\${DATA_PREFIX}.001"
     MessageBox MB_ICONSTOP "缺少数据分卷 ${DATA_PREFIX}.001。`n本安装器为单文件分发，数据分卷已内嵌；若见此提示说明安装器本身损坏，请重新下载。"
+    !insertmacro WriteFamilyUpdateResult "false" "embedded data missing"
     Abort
   ${EndIf}
 
@@ -173,6 +182,7 @@ Section "SeedVR2 桌面版" SEC_APP
   Delete "$TOOLSDIR\7za.exe"
   ${If} $0 != 0
     MessageBox MB_ICONSTOP "数据解压失败（7za 错误码 $0）。`n请检查：1) 磁盘空间是否充足（需约 4GB）；2) 数据分卷是否完整（SHA256 校验见随附说明）。"
+    !insertmacro WriteFamilyUpdateResult "false" "7z extraction failed"
     Abort
   ${EndIf}
 
@@ -196,6 +206,7 @@ Section "SeedVR2 桌面版" SEC_APP
   ; 校验主程序存在
   ${IfNot} ${FileExists} "$INSTDIR\SeedVR2.exe"
     MessageBox MB_ICONSTOP "安装异常：未找到 SeedVR2.exe，安装可能不完整。"
+    !insertmacro WriteFamilyUpdateResult "false" "shell exe missing"
     Abort
   ${EndIf}
 
@@ -227,6 +238,7 @@ Section "SeedVR2 桌面版" SEC_APP
   ; 应用内更新器下载本安装包后以 `/S /RELAUNCH` 启动，安装完自动拉起主程序，
   ; 普通安装不带该标志，不受影响。用 $CMDLINE + StrStr 检测为主程序名留通用性。
   ${StrStr} $0 "$CMDLINE" "/RELAUNCH"
+  !insertmacro WriteFamilyUpdateResult "true" "installed"
   ${If} $0 != ""
     DetailPrint "更新安装完成，正在重新启动 SeedVR2…"
     Exec '"$INSTDIR\SeedVR2.exe"'
@@ -281,4 +293,3 @@ Section "Uninstall"
   ; 清理临时工具目录
   RMDir /r "$TOOLSDIR"
 SectionEnd
-

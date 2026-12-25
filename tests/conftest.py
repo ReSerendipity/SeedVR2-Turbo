@@ -57,6 +57,18 @@ def csrf_post(client: TestClient, url: str, **kwargs) -> "Response":
     return client.post(url, headers=headers, **kwargs)
 
 
+def allow_tmp_in_whitelist(client: TestClient, tmp_path) -> None:
+    """把本用例的 tmp_path 加入运行中应用的路径白名单（仅用于 folder_path 正向用例）。
+
+    test_app 夹具的白名单固定为最小默认集（tmp_path 默认属于白名单之外），
+    需要提交 tmp_path 下本地目录的用例须显式调用本函数放行；越界用例不要调用。
+    """
+    cfg = client.app.state.config
+    dirs = cfg.setdefault("runtime", {}).setdefault("security", {}).setdefault("allowed_base_dirs", [])
+    if str(tmp_path) not in dirs:
+        dirs.append(str(tmp_path))
+
+
 @pytest.fixture
 def test_app(tmp_path, monkeypatch):
     """创建用于测试的 FastAPI 应用与 TestClient

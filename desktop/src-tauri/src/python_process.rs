@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -32,6 +32,16 @@ fn extract_csrf_token(headers: &str) -> Option<String> {
         }
     }
     cookie_token
+}
+
+/// 判断 HTTP 响应头首行是否为 2xx 状态行（P2-18：优雅关闭请求必须看响应结果）。
+fn parse_http_status_ok(head: &str) -> bool {
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .map(|code| (200..300).contains(&code))
+        .unwrap_or(false)
 }
 
 /// 请求 Python 服务本机优雅关闭（桌面端 B-5）。
@@ -88,9 +98,13 @@ fn request_graceful_shutdown(port: u16) -> bool {
     if s.write_all(req.as_bytes()).is_err() {
         return false;
     }
-    let mut buf = [0u8; 128];
-    let _ = s.read(&mut buf);
-    true
+    // P2-18：读取响应并校验 2xx——历史实现忽略响应恒返回 true（BasicAuth 401 /
+    // 路由 404 时也会白等 6 秒优雅退出窗口）。服务端先回 200 再异步关闭，读到首行即可。
+    let mut buf = [0u8; 256];
+    match s.read(&mut buf) {
+        Ok(n) if n > 0 => parse_http_status_ok(&String::from_utf8_lossy(&buf[..n])),
+        _ => false,
+    }
 }
 
 /// Python 进程状态
@@ -162,9 +176,9 @@ impl PythonProcess {
         ));
         let log_writer = std::fs::File::create(&log_file)?;
 
-        // 启动子进程
-        let child = Command::new(&python_exe)
-            .arg(&start_script)
+        // 启动子进程（creation_flags 仅 Windows 存在：P2-18 加 cfg 守卫，非 Windows 可编译）
+        let mut cmd = Command::new(&python_exe);
+        cmd.arg(&start_script)
             .arg("--port")
             .arg(port.to_string())
             .arg("--host")
@@ -173,9 +187,12 @@ impl PythonProcess {
             .stdout(Stdio::from(log_writer.try_clone()?))
             .stderr(Stdio::from(log_writer))
             .env("PYTHONNOUSERSITE", "1")
-            .env("PYTHONUNBUFFERED", "1")
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn()?;
+            .env("PYTHONUNBUFFERED", "1");
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let child = cmd.spawn()?;
 
         self.child = Some(child);
         self.status = PythonStatus::Starting;
@@ -222,13 +239,19 @@ impl PythonProcess {
     /// 停止 Python 进程（Windows 下杀整棵进程树：uvicorn/torch 会 spawn 子进程，
     /// 只杀直接子进程会留下孤儿持有 app/ 文件句柄，导致更新换载 rename 失败）
     pub fn stop(&mut self) -> Result<()> {
+        // P2-18：只有「确认通过 /api/system/shutdown 优雅退出」才视为干净停止；
+        // 已退出的进程绝不再 taskkill /F——PID 可能已被系统复用，强杀会误伤无关进程。
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut graceful_exit = false;
         if let Some(mut child) = self.child.take() {
             let pid = child.id();
+            // 进程在调用 stop 之前可能已经退出（崩溃 / 上一次 stop 后残留句柄）
+            let mut exited = matches!(child.try_wait(), Ok(Some(_)));
             #[cfg(windows)]
             {
                 // B-5: 先请求本机 /api/system/shutdown 优雅关闭（停队列、卸载模型、
                 // 关历史库），最多等 6 秒；未退出才 taskkill /F 强杀兜底（幂等）。
-                let shutdown_sent = if self.port > 0 {
+                let shutdown_sent = if !exited && self.port > 0 {
                     request_graceful_shutdown(self.port)
                 } else {
                     false
@@ -237,35 +260,49 @@ impl PythonProcess {
                     log::info!("已请求 Python 服务优雅关闭（port={}）", self.port);
                     for _ in 0..60 {
                         match child.try_wait() {
-                            Ok(Some(_)) => break,
+                            Ok(Some(_)) => {
+                                exited = true;
+                                graceful_exit = true;
+                                break;
+                            }
                             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
                             Err(_) => break,
                         }
                     }
                 }
-                // taskkill /T 级联终止子进程树；失败再回退 kill()
-                let ok = Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if !ok {
-                    let _ = child.kill();
+                if !exited {
+                    // taskkill /T 级联终止子进程树；失败再回退 kill()
+                    let ok = Command::new("taskkill")
+                        .args(["/PID", &pid.to_string(), "/T", "/F"])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if !ok {
+                        let _ = child.kill();
+                    }
+                } else {
+                    log::info!("Python 进程已退出，跳过 taskkill（PID={pid}）");
                 }
             }
             #[cfg(not(windows))]
             {
-                let _ = child.kill();
+                if !exited {
+                    let _ = child.kill();
+                }
             }
             let _ = child.wait();
             log::info!("Python 进程树已停止（根 PID={pid}）");
         }
+        #[cfg(not(windows))]
+        let _ = graceful_exit;
         // 兜底：扫描并终止所有属于本应用的 python 进程（父进程已退出的孤儿也一并清除，
-        // 否则它们会持有 app/ 目录句柄/工作目录，导致更新换载 rename app 失败 os error 32）
+        // 否则它们会持有 app/ 目录句柄/工作目录，导致更新换载 rename app 失败 os error 32）。
+        // P2-18：仅在未确认优雅退出时执行（强杀 / 崩溃残留 / 无句柄），正常优雅退出跳过
+        // ——避免每次停止都起一次 PowerShell 全盘 WMI 扫描。
         #[cfg(windows)]
-        {
+        if !graceful_exit {
             let app_dir = resolve_app_dir();
             // 命令行可能是 <app_dir>\scripts\start_portable.py（开发态）或 <app_dir>\start_portable.py（打包态），
             // 以 app_dir 为锚、basename 通配匹配两种布局。
@@ -296,38 +333,35 @@ impl PythonProcess {
 /// 全局共享的 Python 进程管理器
 pub struct PythonState {
     pub process: Mutex<PythonProcess>,
+    pub last_startup_status: Mutex<Option<StartupStatus>>,
 }
 
 /// 启动事件负载
 #[derive(Serialize, Clone)]
 pub struct StartupStatus {
-    message: String,
+    pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    pub error: Option<String>,
 }
 
-/// 最近一次启动状态缓存：启动页加载/刷新后可主动拉取，避免页面脚本注册前的事件丢失
-#[derive(Default)]
-pub struct StartupStatusCache(Mutex<Option<StartupStatus>>);
-
-/// 前端命令：读取最近一次启动状态（启动页加载后调用，弥补事件监听注册前的空窗）
-#[tauri::command]
-pub fn get_startup_status(cache: State<'_, StartupStatusCache>) -> Option<StartupStatus> {
-    cache.0.lock().ok().and_then(|guard| guard.clone())
-}
-
-/// 向发送启动状态：先写入缓存再广播，晚订阅的页面也能通过 get_startup_status 补齐
+/// 发送启动状态：先写入共享缓存（供后注册的页面主动拉取），再广播事件。
 pub fn emit_startup_status(app: &AppHandle, message: &str, error: Option<String>) {
-    let status = StartupStatus {
+    let payload = StartupStatus {
         message: message.to_string(),
         error,
     };
-    if let Some(cache) = app.try_state::<StartupStatusCache>() {
-        if let Ok(mut guard) = cache.0.lock() {
-            *guard = Some(status.clone());
+    if let Some(state) = app.try_state::<Arc<PythonState>>() {
+        if let Ok(mut guard) = state.last_startup_status.lock() {
+            *guard = Some(payload.clone());
         }
     }
-    let _ = app.emit("startup-status", status);
+    let _ = app.emit("startup-status", payload);
+}
+
+/// 前端命令：读取最近一次启动状态（消除启动页监听器注册前早失败事件丢失竞态）。
+#[tauri::command]
+pub fn get_startup_status(state: State<'_, Arc<PythonState>>) -> Option<StartupStatus> {
+    state.last_startup_status.lock().ok().and_then(|g| g.clone())
 }
 
 /// 环境安装成功后由后端写入解释器目录的元信息文件名（与
@@ -557,5 +591,17 @@ mod tests {
     fn extract_token_ignores_other_cookies() {
         let headers = "HTTP/1.1 200 OK\r\nset-cookie: theme=dark; Path=/\r\n";
         assert_eq!(extract_csrf_token(headers), None);
+    }
+
+    #[test]
+    fn http_status_ok_accepts_2xx_only() {
+        assert!(parse_http_status_ok("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"));
+        assert!(parse_http_status_ok("HTTP/1.1 202 Accepted\r\n"));
+        assert!(!parse_http_status_ok("HTTP/1.1 401 Unauthorized\r\n"));
+        assert!(!parse_http_status_ok("HTTP/1.1 403 Forbidden\r\n"));
+        assert!(!parse_http_status_ok("HTTP/1.1 404 Not Found\r\n"));
+        assert!(!parse_http_status_ok("HTTP/1.1 500 Internal Server Error\r\n"));
+        assert!(!parse_http_status_ok("garbage"));
+        assert!(!parse_http_status_ok(""));
     }
 }

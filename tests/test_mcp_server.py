@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -64,15 +66,17 @@ class TestMCPServerInstantiation:
 
     def setup_method(self):
         self.server = MCPServer()
+        self.server._audit_path = Path(tempfile.mkdtemp(prefix="mcp-audit-")) / "audit.jsonl"
 
-    def test_server_has_4_tools(self):
-        """需注册 list_tools / restore / status / history 四个工具。"""
-        assert len(self.server._tools) == 4
+    def test_server_has_5_tools(self):
+        """需注册 list_tools / restore / status / history / audit 五个工具。"""
+        assert len(self.server._tools) == 5
         assert set(self.server._tools.keys()) == {
             "list_tools",
             "restore",
             "status",
             "history",
+            "audit",
         }
 
     def test_tools_have_required_fields(self):
@@ -88,7 +92,7 @@ class TestMCPServerInstantiation:
         response = self.server._handle_tools_list(request)
         assert response.id == 1
         tools = response.result["tools"]
-        assert len(tools) == 4
+        assert len(tools) == 5
         for t in tools:
             assert "name" in t
             assert "description" in t
@@ -133,7 +137,7 @@ class TestMCPServerInstantiation:
         request = MCPRequest(id=1, method="tools/list")
         response = await self.server._handle_request(request)
         assert response.result is not None
-        assert len(response.result["tools"]) == 4
+        assert len(response.result["tools"]) == 5
 
     @pytest.mark.asyncio
     async def test_handle_request_routes_to_initialize(self):
