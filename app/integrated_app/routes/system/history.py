@@ -208,6 +208,7 @@ async def get_history(
             r.output_file = ""
 
     return {
+        "success": True,
         "records": [vars(r) for r in records],
         "total": total,
         "page": page,
@@ -233,7 +234,8 @@ async def get_statistics(history_db: HistoryDB = Depends(get_history_db)):
     Returns:
         统计数据字典。
     """
-    return await history_db.get_statistics()
+    # P3-c：成功响应统一带 success=true（增量字段，保持既有顶层字段不变以兼容前端）
+    return {"success": True, **(await history_db.get_statistics())}
 
 
 @router.get("/{record_id}/thumb")
@@ -505,16 +507,16 @@ async def clear_history(
                 if record.id is not None and await history_db.delete_record(record.id, soft=False):
                     count += 1
             removed_files = await remove_record_artifacts(records, history_db, config)
-            return {"deleted_count": count, "removed_files": removed_files, "mode": "hard"}
+            return {"success": True, "deleted_count": count, "removed_files": removed_files, "mode": "hard"}
         count = await history_db.soft_delete_records(record_ids)
-        return {"deleted_count": count, "removed_files": 0, "mode": "recycled"}
+        return {"success": True, "deleted_count": count, "removed_files": 0, "mode": "recycled"}
     if hard:
         records = await history_db.get_records_filtered(before_date, status=status)
         count = await history_db.clear_records(before_date, status=status, soft=False)
         removed_files = await remove_record_artifacts(records, history_db, config)
-        return {"deleted_count": count, "removed_files": removed_files, "mode": "hard"}
+        return {"success": True, "deleted_count": count, "removed_files": removed_files, "mode": "hard"}
     count = await history_db.clear_records(before_date, status=status, soft=True)
-    return {"deleted_count": count, "removed_files": 0, "mode": "recycled"}
+    return {"success": True, "deleted_count": count, "removed_files": 0, "mode": "recycled"}
 
 
 @router.get("/recycle")
@@ -526,6 +528,7 @@ async def list_recycle(
     """GET /api/system/history/recycle — 列出回收站（已软删除的记录）。"""
     records, total = await history_db.list_deleted_records(limit=page_size, offset=(page - 1) * page_size)
     return {
+        "success": True,
         "records": [vars(r) for r in records],
         "total": total,
         "page": page,
@@ -543,7 +546,7 @@ async def restore_recycle(
     if not record_ids:
         raise HTTPException(status_code=400, detail="record_ids required")
     count = await history_db.restore_records(record_ids)
-    return {"restored": count}
+    return {"success": True, "restored": count}
 
 
 @router.delete("/recycle/purge")
@@ -553,4 +556,4 @@ async def purge_recycle(
 ):
     """DELETE /api/system/history/recycle/purge — 彻底清理回收站中超期记录。"""
     count = await history_db.purge_deleted_records(keep_days)
-    return {"purged": count}
+    return {"success": True, "purged": count}

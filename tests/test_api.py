@@ -98,7 +98,7 @@ class TestHistoryRecycleAPI:
         """不存在的 id 恢复 0 条（幂等语义，而非报错）。"""
         response = csrf_post(test_app, "/api/system/history/recycle/restore?record_ids=999999")
         assert response.status_code == 200
-        assert response.json() == {"restored": 0}
+        assert response.json() == {"success": True, "restored": 0}
 
     def test_recycle_restore_requires_csrf(self, test_app):
         """缺 X-CSRF-Token 的 POST 应被 CSRF 中间件拒绝。"""
