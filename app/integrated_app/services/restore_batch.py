@@ -440,8 +440,35 @@ async def process_batch_background(
                             oom_breaker.record_failure(is_oom=True)
 
             except asyncio.CancelledError:
+                # P0-3 / P2-14：取消或超时都要为「当前文件」补写账目（此前直接 raise 跳过
+                # 批末落账），并按 is_timed_out 区分超时与用户取消
+                timed_out = getattr(task_queue, "is_timed_out", lambda _tid: False)(batch_id)
+                cancel_reason = "任务执行超时" if timed_out else "用户取消"
                 task_item["status"] = "cancelled"
-                task_item["error"] = "用户取消"
+                task_item["error"] = cancel_reason
+                try:
+                    cancel_geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
+                    await history_db.add_record(
+                        HistoryRecord(
+                            task_type=media_type,
+                            input_file=media_path,
+                            model_size=use_model_size,
+                            status="cancelled",
+                            error_message=f"{cancel_reason}：{current_filename}",
+                            input_width=cancel_geometry[0] if cancel_geometry else 0,
+                            input_height=cancel_geometry[1] if cancel_geometry else 0,
+                            input_duration_sec=cancel_geometry[2] if cancel_geometry else 0.0,
+                        )
+                    )
+                except Exception as record_err:  # noqa: BLE001 — 取消路径落账失败不掩盖取消语义
+                    logger.warning(f"[{batch_id}] 取消路径补写当前文件账目失败: {record_err}")
+                if timed_out:
+                    await task_state_store.update(
+                        batch_id,
+                        history_db,
+                        status="failed",
+                        error_message=f"批量任务执行超时（文件 {current_filename}），已强制终止",
+                    )
                 raise
             except Exception as e:
                 last_error = str(e)
