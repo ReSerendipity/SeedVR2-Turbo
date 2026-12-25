@@ -50,7 +50,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: tests/package-lock.json
 
@@ -87,6 +87,13 @@ jobs:
         run: |
           curl --retry 30 --retry-delay 2 --retry-connrefused \
             http://127.0.0.1:7870/api/system/health
+
+      - name: Frontend static gates (ESLint no-undef / stylelint / smoke + bridge unit)
+        run: |
+          cd tests
+          npm run lint:js
+          npm run lint:css
+          npm run test:frontend
 
       # Visual regression: baselines are committed win32 PNGs, compared with
       # spec-level maxDiffPixelRatio: 0.01 tolerance for cross-OS rendering

@@ -8,6 +8,11 @@ on:
       - 'pyproject.toml'
       - 'tests/package.json'
       - 'tests/package-lock.json'
+      - 'desktop/package.json'
+      - 'desktop/package-lock.json'
+      - 'desktop/src-tauri/Cargo.lock'
+      - 'website/package-lock.json'
+      - '.github/workflows/dependency-audit.yml'
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
@@ -27,7 +32,7 @@ jobs:
     # ubuntu 解析 manylinux 轮必报 hash mismatch（pip-audit -r 模式必定走 pip
     # 下载校验，--no-deps 只跳过传递依赖解析，2026-08-30 两轮实测）
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # 依赖清单头部中文注释为 UTF-8：Windows runner 缺省 cp1252 会让
       # pip_requirements_parser / safety 的文件读取解码崩溃（0x9d/0x81），
@@ -81,11 +86,23 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
-          cache-dependency-path: tests/package-lock.json
+          cache-dependency-path: |
+            tests/package-lock.json
+            desktop/package-lock.json
+            website/package-lock.json
 
-      - name: Run npm audit
+      - name: Run npm audit (tests / desktop / website)
         run: |
-          cd tests
-          npm audit --audit-level=moderate || exit 1
+          for d in tests desktop website; do
+            echo "==> npm audit: $d"
+            (cd "$d" && npm audit --registry=https://registry.npmjs.org --audit-level=moderate) || exit 1
+          done
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Run cargo audit (Tauri desktop shell)
+        working-directory: desktop/src-tauri
+        run: cargo audit
