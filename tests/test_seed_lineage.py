@@ -16,7 +16,7 @@ import pytest
 
 from app.integrated_app.config_models import ImageRestoreParams
 from app.integrated_app.engine_interface import RestoreResult
-from app.integrated_app.services import restore_service
+from app.integrated_app.services import restore_preflight, restore_tasks
 from app.integrated_app.services.restore_service import (
     apply_ffmpeg_lineage,
     merge_degradation_into_parameters,
@@ -74,7 +74,13 @@ class TestVideoLineageChain:
 
 
 def _patch_service_dependencies(monkeypatch, engine):
-    """把 process_image_task 依赖的模块级单例替换为 mock，返回捕获用的 mock 集合。"""
+    """把 process_image_task 依赖的模块级单例替换为 mock，返回捕获用的 mock 集合。
+
+    P3-a：成功/失败记账（metrics_collector / oom_breaker / vram_leak_detector）已收敛到
+    restore_accounting，需在该模块上打补丁；状态/引擎依赖仍在 restore_tasks 上。
+    """
+    from app.integrated_app.services import restore_accounting
+
     mocks = {
         "model_registry": MagicMock(touch_activity=MagicMock(), get_engine=MagicMock(return_value=engine)),
         "task_state_store": MagicMock(update=AsyncMock(), update_cached=MagicMock()),
@@ -82,10 +88,12 @@ def _patch_service_dependencies(monkeypatch, engine):
         "oom_breaker": MagicMock(record_success=MagicMock(), record_failure=MagicMock()),
         "vram_leak_detector": MagicMock(),
     }
-    for name, mock in mocks.items():
-        monkeypatch.setattr(restore_service, name, mock)
+    for name in ("model_registry", "task_state_store"):
+        monkeypatch.setattr(restore_tasks, name, mocks[name])
+    for name in ("metrics_collector", "oom_breaker", "vram_leak_detector"):
+        monkeypatch.setattr(restore_accounting, name, mocks[name])
     monkeypatch.setattr(
-        restore_service,
+        restore_preflight,
         "_load_app_config_dict",
         lambda: {"runtime": {"retry": {"enabled": False}}},
     )

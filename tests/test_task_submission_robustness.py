@@ -272,7 +272,8 @@ async def test_matching_checkpoint_reprocesses_invalid_output(tmp_path, monkeypa
     engine = MagicMock()
     engine.infer_image = AsyncMock(return_value=_FakeResult(str(valid_output)))
     monkeypatch.setattr("app.integrated_app.services.restore_service.model_registry.get_engine", lambda: engine)
-    monkeypatch.setattr("app.integrated_app.services.restore_service._probe_media_geometry", lambda *args: None)
+    # P3-d：兼容 shim 移除后 patch 打在实现模块上（restore_batch 导入的 _probe_media_geometry）
+    monkeypatch.setattr("app.integrated_app.services.restore_batch._probe_media_geometry", lambda *args: None)
 
     app_config = {
         "retention": {"disk_min_free_gb": 0},

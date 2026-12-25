@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sqlite3
@@ -68,6 +69,8 @@ class HistoryDB(HistoryRecordsMixin, HistoryTasksMixin):
         self.max_records = max_records
         self._initialized = False
         self._db: aiosqlite.Connection | None = None
+        # P2-20：初始化互斥锁（惰性创建，避免并发首调各开一条连接、泄漏其中一条）
+        self._init_lock: asyncio.Lock | None = None
 
     # REFACTOR: 支持异步上下文管理器协议，确保异常路径下连接也能被释放 (E7)
     async def __aenter__(self) -> HistoryDB:
@@ -78,10 +81,22 @@ class HistoryDB(HistoryRecordsMixin, HistoryTasksMixin):
         await self.close()
 
     async def initialize(self):
-        """初始化数据库，创建表结构"""
+        """初始化数据库，创建表结构（并发安全：P2-20）。
+
+        多个协程同时首调时（lifespan 启动与首个请求的惰性初始化），只允许一个执行
+        建表/迁移，其余等待后直接返回，避免打开两条连接并泄漏其中一条。
+        """
         if self._initialized:
             return
+        if self._init_lock is None:
+            self._init_lock = asyncio.Lock()
+        async with self._init_lock:
+            if self._initialized:
+                return
+            await self._initialize_locked()
 
+    async def _initialize_locked(self):
+        """实际初始化流程（调用方须持有 _init_lock 或确认单协程执行）。"""
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
 
         self._db = await aiosqlite.connect(self.db_path, timeout=self.timeout)

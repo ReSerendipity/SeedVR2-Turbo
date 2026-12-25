@@ -15,11 +15,11 @@ API 端点：
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import os
-import re
 import uuid
 from pathlib import Path
 
@@ -62,8 +62,7 @@ from app.integrated_app.utils.response import respond_success
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/restore", tags=["修复"])
 
-# P1-4：客户端幂等键合法格式（字母/数字/下划线/点/连字符，≤64 字符）
-_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# P1-4：客户端幂等键校验已统一到 common.resolve_idempotency_key（P3-d 去重）
 
 
 def _lineage_parameters(params_json: str, task_type: str) -> str:
@@ -96,25 +95,11 @@ def _lineage_parameters(params_json: str, task_type: str) -> str:
 
 
 def _resolve_idempotency_key(request: Request, form_key: str | None) -> str | None:
-    """解析并校验客户端幂等键（P1-4）。
+    """解析并校验客户端幂等键（P3-d：实现统一在 common.resolve_idempotency_key）。
 
-    优先取请求头 ``Idempotency-Key``，回退表单字段 ``idempotency_key``。
-
-    Returns:
-        str | None: 规范化后的幂等键；未提供返回 None。
-
-    Raises:
-        HTTPException: 幂等键格式非法时抛出 400。
+    保留本函数名作为模块级别名，兼容既有调用方与测试。
     """
-    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
-    if not raw:
-        return None
-    if not _IDEMPOTENCY_KEY_RE.match(raw):
-        raise HTTPException(
-            status_code=400,
-            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
-        )
-    return raw
+    return common.resolve_idempotency_key(request, form_key)
 
 
 @router.post("/")
@@ -191,20 +176,10 @@ async def upload_and_restore(
     # 以该键作为 task_id：同键重复提交不会创建重复任务，而是返回既有任务状态
     client_key = _resolve_idempotency_key(request, idempotency_key)
     if client_key is not None:
-        existing_task = await history_db.get_task(client_key)
-        if existing_task is not None:
-            existing_record = await history_db.get_record(existing_task.record_id)
-            logger.info(f"幂等命中：task_id={client_key} 已存在（status={existing_task.status}），未重复创建")
-            return respond_success(
-                {
-                    "task_id": client_key,
-                    "record_id": existing_task.record_id,
-                    "task_type": (existing_record.task_type if existing_record else "unknown"),
-                    "status": existing_task.status,
-                    "duplicate": True,
-                    "message": "幂等命中：同键任务已存在，未重复创建",
-                }
-            )
+        dup = await common.lookup_existing_task(client_key, history_db)
+        if dup is not None:
+            logger.info(f"幂等命中：task_id={client_key} 已存在（status={dup['status']}），未重复创建")
+            return respond_success(dup)
 
     # OOM 熔断检查（P2-12）：连续 OOM 达到阈值后拒绝新任务，避免队列白烧 GPU。
     # 先于 GPU 能力检查：熔断是全局安全状态，无 GPU 环境（CI）也应观测到该语义
@@ -238,9 +213,6 @@ async def upload_and_restore(
             status_code=503,
             detail="SeedVR2 需要 GPU 推理（支持 NVIDIA CUDA / AMD ROCm / Apple Silicon MPS），当前未检测到可用 GPU。请安装对应 GPU 与 PyTorch 后端。",
         )
-
-    # 自动加载模型：未加载（或尺寸不符）时先加载再修复，避免用户手动预加载
-    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     input_path: str
     detected_type: str | None = None
@@ -316,16 +288,19 @@ async def upload_and_restore(
         input_sha256 = await asyncio.to_thread(compute_file_sha256, input_path)
 
     elif folder_path and folder_path.strip():
-        folder = Path(folder_path.strip())
+        # P0：folder_path 与 file_path / scan-folder 同源，必须先过 PathGuard 白名单，
+        # 并复用限深限数遍历（原先直接 os.walk 任意目录 = 任意媒体文件读取 + 全盘枚举）
+        folder = common.assert_allowed_local_path(
+            folder_path.strip(), config, message="不允许访问该文件夹（不在允许的目录范围内）"
+        )
         if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
             raise HTTPException(status_code=400, detail=f"文件夹不存在: {folder_path}")
 
-        media_files = []
-        for root, _dirs, files in await asyncio.to_thread(lambda: list(os.walk(folder))):
-            for fname in sorted(files):
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in common.IMAGE_EXTENSIONS or ext in common.VIDEO_EXTENSIONS:
-                    media_files.append((os.path.join(root, fname), ext))
+        media_files, _truncated = await asyncio.to_thread(
+            common.collect_media_files_in_folder,
+            folder,
+            common.IMAGE_EXTENSIONS | common.VIDEO_EXTENSIONS,
+        )
         if not media_files:
             raise HTTPException(status_code=400, detail=f"文件夹中未找到图片或视频: {folder_path}")
         input_path, file_ext = media_files[0]
@@ -339,8 +314,13 @@ async def upload_and_restore(
     # 当 double_res=True 且输入是图片时，忽略任何客户端传入的分辨率，
     # 用 Pillow 重新读取真实宽高并按 short_edge × 2 覆写 raw_params.resolution。
     # 输入非图片或解析失败时 fail-safe 保留原数值，不抛异常打断任务。
-    common.enforce_double_resolution_if_enabled(
-        raw_params, detected_type, input_path, common.resolve_max_output_side(config)
+    # P2-9：视频宽高探测走 ffprobe（子进程，超时 60s），移入线程避免阻塞事件循环
+    await asyncio.to_thread(
+        common.enforce_double_resolution_if_enabled,
+        raw_params,
+        detected_type,
+        input_path,
+        common.resolve_max_output_side(config),
     )
 
     # ============== 磁盘空间预检（成本治理 P0-1） ==============
@@ -353,6 +333,10 @@ async def upload_and_restore(
 
     # 产物名：上传取用户原始名（扩展名由引擎按目标格式覆写），本地文件夹路径留空由引擎按输入名推
     desired_output_name = build_output_name(upload_original_name, "") if upload_original_name else None
+
+    # P2-19：模型自动加载放在输入校验/磁盘预检之后——避免一个非法上传（坏魔数/超限/
+    # 路径越界）也触发一次耗时数十秒的模型加载（资源放大面）
+    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     task_type = raw_params.task_type
     if task_type == "auto":
@@ -399,7 +383,8 @@ async def upload_and_restore(
     # 幂等键通过格式校验后作为 task_id 使用（客户端可据此实现提交去重）
     task_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
     # 输入分布台账（评估 P2-4a）：探测宽高/时长写入历史记录；探测失败返回 None → 保持 0
-    geometry = _probe_media_geometry(input_path, task_type)
+    # P2-9：视频几何探测（ffprobe 子进程，超时 60s）移入线程，避免阻塞事件循环
+    geometry = await asyncio.to_thread(_probe_media_geometry, input_path, task_type)
     record = HistoryRecord(
         task_type=task_type,
         input_file=input_path,
@@ -412,7 +397,17 @@ async def upload_and_restore(
         input_duration_sec=geometry[2] if geometry else 0.0,
     )
     record_id = await history_db.add_record(record)
-    await common.create_task_state(task_id, record_id, history_db, task_type=task_type)
+    try:
+        await common.create_task_state(task_id, record_id, history_db, task_type=task_type)
+    except Exception as create_err:  # noqa: BLE001 — P2-13：并发同键竞态回退为幂等命中
+        dup = await common.lookup_existing_task(task_id, history_db) if client_key is not None else None
+        if dup is None:
+            raise
+        # 竞态失败方：回滚刚写入的 history 记录，返回先到者创建的任务（不再 500）
+        with contextlib.suppress(Exception):
+            await history_db.delete_record(record_id, soft=False)
+        logger.info(f"幂等并发命中：task_id={client_key} 已由并发请求创建，返回既有任务（{create_err}）")
+        return respond_success(dup)
     # B19：尽力生成「修复前」低码率代理（与原始上传 7 天清理解耦），供前后对比长期可用；
     # 失败不影响任务提交，/input 端点在代理缺失时回退原始文件。
     try:

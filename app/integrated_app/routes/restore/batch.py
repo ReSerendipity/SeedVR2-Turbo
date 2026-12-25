@@ -18,9 +18,7 @@ import asyncio
 import contextlib
 import logging
 import os
-import re
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -56,21 +54,15 @@ from app.integrated_app.utils.response import respond_success
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/restore", tags=["修复"])
 
-# P1-4：客户端幂等键合法格式（与 upload.py 一致）
-_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# P1-4：客户端幂等键校验已统一到 common.resolve_idempotency_key（P3-d 去重）
 
 
 def _resolve_idempotency_key(request: Request, form_key: str | None) -> str | None:
-    """解析并校验批量任务幂等键（P1-4）。格式非法抛 400。"""
-    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
-    if not raw:
-        return None
-    if not _IDEMPOTENCY_KEY_RE.match(raw):
-        raise HTTPException(
-            status_code=400,
-            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
-        )
-    return raw
+    """解析并校验批量任务幂等键（P3-d：实现统一在 common.resolve_idempotency_key）。
+
+    保留本函数名作为模块级别名，兼容既有调用方与测试。
+    """
+    return common.resolve_idempotency_key(request, form_key)
 
 
 @router.post("/batch")
@@ -175,7 +167,7 @@ async def batch_restore_from_folder(
         )
 
     # 自动加载模型：未加载（或尺寸不符）时先加载再修复
-    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
+    # （P2-19：移到磁盘预检/目录与媒体校验之后，非法请求不再触发耗时模型加载）
 
     # 磁盘空间预检（成本治理 P0-1）：空间不足直接 507（DiskSpaceError → 全局处理器），
     # 避免任务入队后静默失败
@@ -184,17 +176,24 @@ async def batch_restore_from_folder(
         float((config.get("retention", {}) or {}).get("disk_min_free_gb", 5.0) or 0),
     )
 
-    folder = Path(folder_path.strip())
+    # P0：folder_path 必须先过 PathGuard 白名单（与 scan-folder / file_path 同源），
+    # 并复用限深限数遍历，禁止对任意目录做 os.walk 全量枚举
+    folder = common.assert_allowed_local_path(
+        folder_path.strip(), config, message="不允许访问该文件夹（不在允许的目录范围内）"
+    )
     if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
         raise HTTPException(status_code=400, detail=f"文件夹不存在：{folder_path}")
 
+    raw_files, _truncated = await asyncio.to_thread(
+        common.collect_media_files_in_folder,
+        folder,
+        common.IMAGE_EXTENSIONS | common.VIDEO_EXTENSIONS,
+    )
     media_files = []
-    for root, _dirs, files in await asyncio.to_thread(lambda: list(os.walk(folder))):
-        for fname in sorted(files):
-            ext = os.path.splitext(fname)[1].lower()
-            detected = common.detect_media_type(ext)
-            if detected:
-                media_files.append((os.path.join(root, fname), detected))
+    for path, ext in raw_files:
+        detected = common.detect_media_type(ext)
+        if detected:
+            media_files.append((path, detected))
 
     if task_type != "auto":
         media_files = [(p, t) for p, t in media_files if t == task_type]
@@ -204,6 +203,9 @@ async def batch_restore_from_folder(
 
     # P1-2：批量入口对齐上传分支的输入防线（大小 + 魔数），堵旁路校验缺口
     common.validate_local_media_files(media_files, config)
+
+    # P2-19：输入/目录/磁盘校验全部通过后再触发模型自动加载
+    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     actual_type = task_type if task_type != "auto" else media_files[0][1]
 
@@ -233,23 +235,49 @@ async def batch_restore_from_folder(
         params = ImageRestoreParams(**image_fields)
         task_config = params.model_dump()
     else:
+        # P1-4：视频批量与单任务链路（upload.py）透传同一组字段，此前漏掉
+        # blocks_to_swap / batch_size / force_reload_dit 导致表单值被静默丢弃
         params = VideoRestoreParams(
             seed=raw_params.seed,
             resolution=raw_params.resolution,
             max_resolution=raw_params.max_resolution,
             cache_model=raw_params.dit_cache_model,
+            blocks_to_swap=raw_params.blocks_to_swap,
+            batch_size=raw_params.batch_size,
+            force_reload_dit=raw_params.force_reload_dit,
         )
-        task_config = {
-            "resolution": params.resolution,
-            "max_resolution": params.max_resolution,
-            "cache_model": params.cache_model,
-            "seed": params.seed,
-        }
+        task_config = params.model_dump()
+        # 与单任务链路对齐：VAE tile 以引擎当前配置为基线（OOM 降级阶梯的
+        # TILE_DECREASE 依赖这些键存在于任务配置中才会生效）
+        vae_cfg = (config.get("model", {}) or {}).get("vae", {}) or {}
+        task_config.update(
+            {
+                "encode_tile_size": int(vae_cfg.get("encode_tile_size", 1024) or 1024),
+                "encode_tile_overlap": int(vae_cfg.get("encode_tile_overlap", 128) or 0),
+                "decode_tile_size": int(vae_cfg.get("decode_tile_size", 1024) or 1024),
+                "decode_tile_overlap": int(vae_cfg.get("decode_tile_overlap", 128) or 0),
+            }
+        )
 
     batch_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
 
     batch_results = [common.create_batch_item(path) for path, _ in media_files]
-    await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    try:
+        await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    except Exception as create_err:  # noqa: BLE001 — P2-13：并发同键竞态回退为幂等命中
+        existing_task = await history_db.get_task(batch_id) if client_key is not None else None
+        if existing_task is None:
+            raise
+        logger.info(f"幂等并发命中：batch_id={client_key} 已由并发请求创建，返回既有任务（{create_err}）")
+        return respond_success(
+            {
+                "batch_id": client_key,
+                "record_id": existing_task.record_id,
+                "status": existing_task.status,
+                "duplicate": True,
+                "message": "幂等命中：同键批量任务已存在，未重复创建",
+            }
+        )
     common.get_task_cache().update(
         batch_id,
         **{

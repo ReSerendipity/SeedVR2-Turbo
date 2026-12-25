@@ -272,6 +272,8 @@ class SeedVR2Engine(
         # P1-2: DiT 加载参数签名，缓存复用前比对（参数变化自动重载）
         self._dit_load_signature: tuple | None = None
         self._cancel_event = threading.Event()
+        # P0-2：取消后等待推理线程退出的上限（秒）；单阶段最长耗时可调大
+        self._cancel_drain_timeout = 300.0
         self._thread_lock = threading.Lock()
         self._ffmpeg = FFmpegWrapper()
         self._video_processor = VideoProcessor(self._ffmpeg)
@@ -361,6 +363,46 @@ class SeedVR2Engine(
         """重置取消令牌（在每次推理开始前调用）"""
         with self._thread_lock:
             self._cancel_event.clear()
+
+    async def _run_in_thread_with_cancel_drain(self, fn: Callable, *args, **kwargs):
+        """在线程中执行同步推理；协程被取消时先排空推理线程再向上抛出 CancelledError。
+
+        P0-2 修复：``asyncio.to_thread`` 包装的同步推理线程无法被 ``Task.cancel`` 中断。
+        历史实现下协程被取消后立即返回，TaskQueue 随即启动下一个任务并在 ``infer_*``
+        开头 ``_reset_cancel_token()`` 清掉共享取消事件——旧线程感知不到取消，与新任务
+        **并发抢同一张 GPU**（显存翻倍/引擎状态竞争）。
+
+        这里用 ``asyncio.shield`` 保护线程 future：取消时先 ``request_cancel()`` 让推理
+        线程在下一个阶段检查点协作退出，再等待线程真正结束（上限
+        ``_CANCEL_DRAIN_TIMEOUT_SECONDS``），之后才把 ``CancelledError`` 抛给 TaskQueue，
+        保证「上一任务的推理线程已退出」先于「下一任务启动」。
+
+        Args:
+            fn: 在线程中执行的同步可调用对象。
+            *args: 传给 fn 的位置参数。
+            **kwargs: 传给 fn 的关键字参数。
+
+        Returns:
+            fn 的返回值（RestoreResult）。
+
+        Raises:
+            asyncio.CancelledError: 协程被取消（在线程退出后重新抛出）。
+        """
+        fut = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+        try:
+            return await asyncio.shield(fut)
+        except asyncio.CancelledError:
+            self.request_cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(fut), timeout=self._cancel_drain_timeout)
+            except TimeoutError:
+                logger.error(
+                    "取消后等待推理线程退出超时（%.0fs）：线程可能仍在运行，请勿立即提交新任务",
+                    self._cancel_drain_timeout,
+                )
+            except Exception as e:  # noqa: BLE001 — 排空期间线程异常不影响取消语义
+                logger.debug("取消排空期间推理线程返回异常（忽略）: %s", e)
+            raise
 
     def _cleanup_after_error(self) -> None:
         """错误/取消后统一清理模型资源和 CUDA 缓存

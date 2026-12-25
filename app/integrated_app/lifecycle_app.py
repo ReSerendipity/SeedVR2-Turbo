@@ -290,7 +290,7 @@ async def lifespan(app: FastAPI):
     try:
         from app.integrated_app.services.output_retention import (
             cleanup_outputs_once,
-            cleanup_watermark_dirs,
+            cleanup_watermark_files,
             periodic_output_cleanup,
         )
 
@@ -329,7 +329,7 @@ async def lifespan(app: FastAPI):
             from app.integrated_app.routes.system.sse import event_bus as sse_event_bus
 
             watermark_notify = None
-            list_output_dirs = None
+            list_output_files = None
             if watermark_min_free > 0 and max_age_days > 0:
 
                 def _notify_watermark(dir_path: str, info: dict) -> None:
@@ -351,17 +351,18 @@ async def lifespan(app: FastAPI):
 
                 watermark_notify = _notify_watermark
 
-                async def _list_output_dirs() -> list[str]:
-                    return await app.state.history_db.distinct_output_dirs()
+                async def _list_output_files() -> list[str]:
+                    # P2-16：候选集是历史库登记的产物文件本身（不按目录递归，防误删同目录素材）
+                    return await app.state.history_db.distinct_output_files()
 
-                list_output_dirs = _list_output_dirs
+                list_output_files = _list_output_files
 
                 # 启动时先做一次水位清理，避免带压接受新任务
                 try:
-                    wm_dirs = await _list_output_dirs()
-                    if wm_dirs:
+                    wm_files = await _list_output_files()
+                    if wm_files:
                         wm_removed, wm_freed = await asyncio.to_thread(
-                            cleanup_watermark_dirs, wm_dirs, watermark_min_free, max_age_days, _notify_watermark
+                            cleanup_watermark_files, wm_files, watermark_min_free, max_age_days, _notify_watermark
                         )
                         if wm_removed:
                             logger.info(
@@ -395,7 +396,7 @@ async def lifespan(app: FastAPI):
                     cleanup_interval,
                     is_busy=_outputs_busy,
                     watermark_min_free_gb=watermark_min_free,
-                    list_output_dirs=list_output_dirs,
+                    list_output_files=list_output_files,
                     notify=watermark_notify,
                     keep_paths_provider=_pinned_keep_paths,
                     notify_plan=_notify_cleanup_plan,

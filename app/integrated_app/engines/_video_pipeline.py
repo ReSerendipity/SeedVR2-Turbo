@@ -4,7 +4,6 @@ Extracted from seedvr2_engine.py as part of structural refactoring
 (phase 2A). Contains video inference implementation methods.
 """
 
-import asyncio
 import contextlib
 import gc
 import json
@@ -199,7 +198,7 @@ class _VideoPipelineMixin(_DiTResidencyMixin):
             self._vram_monitor = VRAMPeakMonitor(device=self.device, enabled=True)
         except Exception:
             self._vram_monitor = None
-        return await asyncio.to_thread(
+        return await self._run_in_thread_with_cancel_drain(
             self._infer_video_impl,
             video_path,
             output_dir,

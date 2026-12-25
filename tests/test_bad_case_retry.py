@@ -261,7 +261,10 @@ class TestRetryLoop:
     async def test_graceful_degradation_when_retries_exhausted(self):
         mock_fn = AsyncMock(return_value=MagicMock(success=False, error="CUDA OOM"))
         result = await retry_with_bad_case_detection(mock_fn, {"x": 1}, RetryConfig(max_retries=2))
-        assert result.success is True  # 优雅降级
+        # P2-9：重试耗尽返回失败（保留最后一次 result 供调用方读取 error），
+        # 不再用 success=True 的「优雅降级」语义误导只读 RetryResult.success 的消费者
+        assert result.success is False
+        assert result.result is not None
         assert result.attempts == 3
         assert result.degraded is True
         assert "重试耗尽" in result.failure_reason

@@ -28,7 +28,7 @@ from app.integrated_app.config_models import ImageRestoreParams, VideoRestorePar
 from app.integrated_app.engine_interface import RestoreResult
 from app.integrated_app.gpu_utils import oom_protect
 from app.integrated_app.routes.restore.common import build_retry_config
-from app.integrated_app.services import restore_service
+from app.integrated_app.services import restore_preflight, restore_tasks
 from app.integrated_app.services.restore_service import (
     apply_oom_degradation,
     process_image_task,
@@ -247,7 +247,7 @@ class TestRetryConfigWiring:
 
     def test_resolve_prefers_explicit_config(self, monkeypatch):
         monkeypatch.setattr(
-            restore_service,
+            restore_preflight,
             "_load_app_config_dict",
             lambda: {"runtime": {"retry": {"max_retries": 9}}},
         )
@@ -256,7 +256,7 @@ class TestRetryConfigWiring:
 
     def test_resolve_reads_app_config(self, monkeypatch):
         monkeypatch.setattr(
-            restore_service,
+            restore_preflight,
             "_load_app_config_dict",
             lambda: {"runtime": {"retry": {"max_retries": 4}}},
         )
@@ -264,7 +264,7 @@ class TestRetryConfigWiring:
 
     def test_resolve_disabled_config(self, monkeypatch):
         monkeypatch.setattr(
-            restore_service,
+            restore_preflight,
             "_load_app_config_dict",
             lambda: {"runtime": {"retry": {"enabled": False, "max_retries": 4}}},
         )
@@ -293,11 +293,11 @@ class TestRetryConfigWiring:
                 final_params=params,
             )
 
-        monkeypatch.setattr(restore_service, "retry_with_bad_case_detection", fake_retry)
-        monkeypatch.setattr(restore_service, "run_task_with_state", self._fake_run_task(engine))
-        monkeypatch.setattr(restore_service, "task_state_store", MagicMock(update_cached=MagicMock()))
+        monkeypatch.setattr(restore_tasks, "retry_with_bad_case_detection", fake_retry)
+        monkeypatch.setattr(restore_tasks, "run_task_with_state", self._fake_run_task(engine))
+        monkeypatch.setattr(restore_tasks, "task_state_store", MagicMock(update_cached=MagicMock()))
         monkeypatch.setattr(
-            restore_service,
+            restore_preflight,
             "_load_app_config_dict",
             lambda: {"runtime": {"retry": {"max_retries": 4}}},
         )
@@ -329,11 +329,11 @@ class TestRetryConfigWiring:
                 final_params=params,
             )
 
-        monkeypatch.setattr(restore_service, "retry_with_bad_case_detection", fake_retry)
-        monkeypatch.setattr(restore_service, "run_task_with_state", self._fake_run_task(engine))
-        monkeypatch.setattr(restore_service, "task_state_store", MagicMock(update_cached=MagicMock()))
+        monkeypatch.setattr(restore_tasks, "retry_with_bad_case_detection", fake_retry)
+        monkeypatch.setattr(restore_tasks, "run_task_with_state", self._fake_run_task(engine))
+        monkeypatch.setattr(restore_tasks, "task_state_store", MagicMock(update_cached=MagicMock()))
         monkeypatch.setattr(
-            restore_service,
+            restore_preflight,
             "_load_app_config_dict",
             lambda: {"runtime": {"retry": {"max_retries": 4}}},
         )

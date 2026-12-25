@@ -19,9 +19,10 @@ API 路由前缀：/api/restore（由子模块注册）
 """
 
 import logging
-import math
 import os
+import re
 from collections.abc import Sequence
+from pathlib import Path
 
 from fastapi import Depends, Form, HTTPException
 
@@ -30,6 +31,7 @@ from app.integrated_app.dependencies import get_config
 from app.integrated_app.exceptions import TaskQueueFullError
 from app.integrated_app.model_registry import model_registry
 from app.integrated_app.security.magic_check import validate_upload_magic
+from app.integrated_app.security.path_guard import build_default_path_guard
 from app.integrated_app.services.restore_service import (  # noqa: F401 — 再导出保持兼容
     build_retry_config,
     create_batch_item,
@@ -38,7 +40,13 @@ from app.integrated_app.services.restore_service import (  # noqa: F401 — 再�
     model_size_from_dit_model,
 )
 from app.integrated_app.services.task_state import task_state_store
-from app.integrated_app.spec import precision_from_dit_model
+from app.integrated_app.spec import (
+    DOUBLE_RES_MAX_PIXELS,
+    capped_double_res_target,
+    double_res_tile_params,
+    precision_from_dit_model,
+)
+from app.integrated_app.spec import resolve_max_output_side as _spec_resolve_max_output_side
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif"}
 
@@ -53,7 +61,36 @@ ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".flv", ".w
 MAX_IMAGE_SIZE = 50 * 1024 * 1024
 MAX_VIDEO_SIZE = 500 * 1024 * 1024
 
-MAX_RETRIES = 2
+# P3-d：客户端幂等键合法格式（字母/数字/下划线/点/连字符，≤64 字符）。
+# 单文件（upload.py）与批量（batch.py）共用同一份校验，避免两处正则漂移。
+_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def resolve_idempotency_key(request, form_key: str | None) -> str | None:
+    """解析并校验客户端幂等键（P1-4；P3-d 收敛为单一实现）。
+
+    优先取请求头 ``Idempotency-Key``，回退表单字段 ``idempotency_key``。
+
+    Args:
+        request: FastAPI/Starlette 请求对象（需有 headers）。
+        form_key: 表单字段 idempotency_key（可选）。
+
+    Returns:
+        str | None: 规范化后的幂等键；未提供返回 None。
+
+    Raises:
+        HTTPException: 幂等键格式非法时抛出 400。
+    """
+    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
+    if not raw:
+        return None
+    if not _IDEMPOTENCY_KEY_RE.match(raw):
+        raise HTTPException(
+            status_code=400,
+            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
+        )
+    return raw
+
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +109,103 @@ def queue_full_rejection(exc: TaskQueueFullError) -> HTTPException:
         detail=exc.message,
         headers={"Retry-After": "5"},
     )
+
+
+# folder_path 等「按本地路径提交」入口的遍历上限：防止超大目录树在请求内被完整
+# 枚举（既拖死事件循环，也构成对白名单内目录结构的大范围探测）
+MAX_FOLDER_SCAN_FILES = 50000
+MAX_FOLDER_SCAN_DEPTH = 16
+
+
+def assert_allowed_local_path(
+    path: str | Path,
+    config: dict | None,
+    *,
+    message: str = "不允许访问该路径（不在允许的目录范围内）",
+) -> Path:
+    """校验用户指定的本地路径位于白名单内，否则抛 403（P0：路径白名单统一入口）。
+
+    与 scan-folder / download / browse-dir 同源：``runtime.security.allowed_base_dirs``
+    （叠加默认 outputs/、data/uploads/）。所有接收本地路径的入口（folder_path、
+    file_path、MCP restore、引擎提交）都必须经过本函数，堵住「绕过上传校验直接
+    读取任意目录」的旁路。
+
+    Args:
+        path: 用户指定的本地路径（文件或目录）。
+        config: 应用配置字典。
+        message: 403 响应消息（不包含用户输入路径，避免目录探测回显）。
+
+    Returns:
+        Path: 原始路径对象（存在性/类型检查由调用方负责）。
+
+    Raises:
+        HTTPException: 403，路径不在白名单内。
+    """
+    security_cfg = ((config or {}).get("runtime", {}) or {}).get("security", {}) or {}
+    allowed_dirs = security_cfg.get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    guard = build_default_path_guard(os.getcwd(), list(allowed_dirs))
+    target = Path(path)
+    if not guard.is_safe_path(target):
+        logger.warning("本地路径不在白名单内，已拒绝: %s", target)
+        raise HTTPException(status_code=403, detail=message)
+    return target
+
+
+def collect_media_files_in_folder(
+    folder: Path,
+    extensions: set[str] | frozenset[str],
+    *,
+    max_files: int = MAX_FOLDER_SCAN_FILES,
+    max_depth: int = MAX_FOLDER_SCAN_DEPTH,
+) -> tuple[list[tuple[str, str]], bool]:
+    """限深限数收集文件夹内媒体文件（复用 scan-folder 的 _limited_walk）。
+
+    Args:
+        folder: 已通过白名单校验的根目录。
+        extensions: 允许的扩展名集合（小写，含点号）。
+        max_files: 最多收集的文件数（达到即截断）。
+        max_depth: 最大递归深度。
+
+    Returns:
+        ([(绝对路径, 小写扩展名), ...], 是否因达到上限被截断)
+    """
+    from app.integrated_app.routes.restore.scan import _limited_walk
+
+    media: list[tuple[str, str]] = []
+    for root, _dirs, files in _limited_walk(folder, max_depth):
+        for fname in sorted(files):
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in extensions:
+                continue
+            media.append((os.path.join(str(root), fname), ext))
+            if len(media) >= max_files:
+                logger.warning("文件夹媒体文件数达到上限 %d，已截断: %s", max_files, folder)
+                return media, True
+    return media, False
+
+
+async def lookup_existing_task(task_id: str, history_db) -> dict | None:
+    """按 task_id 回查既有任务并构造幂等命中响应数据；不存在返回 None。
+
+    Args:
+        task_id: 幂等键 / 任务 ID。
+        history_db: 历史数据库实例。
+
+    Returns:
+        dict | None: ``{task_id, record_id, task_type, status, duplicate, message}``。
+    """
+    existing_task = await history_db.get_task(task_id)
+    if existing_task is None:
+        return None
+    existing_record = await history_db.get_record(existing_task.record_id)
+    return {
+        "task_id": task_id,
+        "record_id": existing_task.record_id,
+        "task_type": (existing_record.task_type if existing_record else "unknown"),
+        "status": existing_task.status,
+        "duplicate": True,
+        "message": "幂等命中：同键任务已存在，未重复创建",
+    }
 
 
 async def ensure_model_loaded(model_manager, dit_model: str = "") -> None:
@@ -316,13 +450,17 @@ def parse_unified_params(
 
 
 def resolve_max_output_side(config: dict | None) -> int:
-    """读取服务端输出长边硬上限（像素）；0 表示不限制，配置非法时退回默认 6144。"""
+    """读取服务端输出长边硬上限（像素）；0 表示不限制，配置非法时退回默认 6144。
+
+    计算统一在 ``spec.resolve_max_output_side``（单任务与批量链路共用）；此处保留
+    配置非法时的告警日志。
+    """
     raw = ((config or {}).get("inference", {}) or {}).get("max_output_side", 6144)
     try:
-        return max(0, int(raw))
+        int(raw)
     except (TypeError, ValueError):
         logger.warning("[restore/params] inference.max_output_side 配置非法(%r)，按默认 6144 处理", raw)
-        return 6144
+    return _spec_resolve_max_output_side(config)
 
 
 def enforce_max_output_side(params: UnifiedRestoreParams, config: dict | None) -> None:
@@ -362,14 +500,10 @@ def enforce_max_output_side(params: UnifiedRestoreParams, config: dict | None) -
         params.max_resolution = cap
 
 
-DOUBLE_RES_MAX_PIXELS = 8_000_000
-"""两倍模式下输出像素上限（约 4K/8MP）。
-
-「短边×2」意味着**像素数变成 4 倍**。一张 1672×941 的图会被放大到 3344×1882
-（≈6.3MP），VAE 解码峰值实测 5.45GB（tile=1024），叠加 DiT 常驻 6.3GB 后
-12GB 卡直接显存超卖 → WDDM 分页 → 表现为静默卡死（2026-09-10 实测）。
-这里设上限并按比例回缩短边，超限时记录 warning 而不是静默放大。
-"""
+# 两倍模式像素上限 DOUBLE_RES_MAX_PIXELS 与目标分辨率/瓦片纯函数统一在 spec.py：
+# 单任务（本函数）与批量链路（restore_batch）共用，杜绝批量绕过上限。
+# 说明：短边×2 使像素数变为 4 倍，大图会把 VAE 解码峰值推过 12GB 卡（实测 5.45GB
+# tile=1024 叠加 DiT 常驻 6.3GB → WDDM 分页静默卡死，2026-09-10 实测）。
 
 
 def enforce_double_resolution_if_enabled(
@@ -423,44 +557,24 @@ def enforce_double_resolution_if_enabled(
         return
 
     short_edge = min(width, height)
-    target_res = short_edge * 2
-
-    # P1-7：像素上限保护。输出像素 = 输入像素 × (target_res / short_edge)²，
-    # 「短边×2」即 4 倍像素；超限则按比例回缩 target_res（向下取整到 8 的倍数）。
-    input_pixels = width * height
-    if input_pixels > 0 and DOUBLE_RES_MAX_PIXELS > 0:
-        projected_pixels = input_pixels * (target_res / short_edge) ** 2
-        if projected_pixels > DOUBLE_RES_MAX_PIXELS:
-            capped_res = int(short_edge * math.sqrt(DOUBLE_RES_MAX_PIXELS / input_pixels))
-            capped_res = max(8, (capped_res // 8) * 8)
-            if capped_res < target_res:
-                logger.warning(
-                    "[double_res] 短边×2 将产生 %.1fMP 输出，超过上限 %.1fMP；" "分辨率由 %d 回缩到 %d (输出约 %.1fMP)",
-                    projected_pixels / 1e6,
-                    DOUBLE_RES_MAX_PIXELS / 1e6,
-                    target_res,
-                    capped_res,
-                    input_pixels * (capped_res / short_edge) ** 2 / 1e6,
-                )
-                target_res = capped_res
-
-    # 服务端硬上限：两倍模式算出的分辨率同样受 inference.max_output_side 约束
-    # （8MP 像素上限管的是显存峰值，本上限管的是单边尺寸，两者互补）
-    if max_output_side > 0 and target_res > max_output_side:
+    uncapped_target = short_edge * 2
+    # 像素上限（8MP）+ 服务端单边硬上限：纯函数见 spec.capped_double_res_target
+    target_res = capped_double_res_target(width, height, max_output_side=max_output_side)
+    if target_res != uncapped_target:
         logger.warning(
-            "[double_res] 目标分辨率 %d 超过服务端上限 %d，已钳位到上限",
-            target_res,
+            "[double_res] 短边×2 目标分辨率 %d 受像素上限 %.1fMP / 单边上限 %d 约束，回缩到 %d",
+            uncapped_target,
+            DOUBLE_RES_MAX_PIXELS / 1e6,
             max_output_side,
+            target_res,
         )
-        target_res = max_output_side
 
     original_res = raw_params.resolution
     raw_params.resolution = target_res
-    # 同步覆写 4 个 VAE tile 参数，与前端自动填值规则保持一致：
+    # 同步覆写 4 个 VAE tile 参数，与前端自动填值规则保持一致（纯函数见 spec.double_res_tile_params）：
     #   tile_size = short_edge × 100%    (向下取整到整数，且不小于 64)
     #   tile_overlap = short_edge × 50%  (且必须 ≤ tile_size // 2，避免 VAE 分块重叠越界)
-    safe_tile_size = max(64, int(short_edge))
-    safe_tile_overlap = max(0, min(int(short_edge * 0.5), safe_tile_size // 2))
+    safe_tile_size, safe_tile_overlap = double_res_tile_params(short_edge)
     original_encode_tile_size = raw_params.encode_tile_size
     original_encode_tile_overlap = raw_params.encode_tile_overlap
     original_decode_tile_size = raw_params.decode_tile_size
