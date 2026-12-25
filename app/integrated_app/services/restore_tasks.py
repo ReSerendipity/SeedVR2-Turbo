@@ -10,18 +10,13 @@ import logging
 import os
 from collections.abc import Callable
 
-from app.integrated_app.bad_case_retry import (
-    FailureType,
-    classify_failure,
-    retry_with_bad_case_detection,
-)
+from app.integrated_app.bad_case_retry import retry_with_bad_case_detection
 from app.integrated_app.engines.seedvr2_engine import ImageInferenceConfig
 from app.integrated_app.history_db import HistoryDB
-from app.integrated_app.metrics import compute_output_mean_luma, metrics_collector
 from app.integrated_app.model_registry import model_registry
-from app.integrated_app.optimization.gpu.vram_leak_detector import vram_leak_detector
 from app.integrated_app.services.task_state import task_state_store
 
+from .restore_accounting import record_failure_outcome, record_success_outcome
 from .restore_degradation import (
     apply_ffmpeg_lineage,
     build_degradation_metadata,
@@ -33,7 +28,6 @@ from .restore_preflight import (
     model_size_from_dit_model,
     resolve_retry_config,
 )
-from .restore_state import oom_breaker, quality_breaker
 
 logger = logging.getLogger(__name__)
 
@@ -85,17 +79,15 @@ async def run_task_with_state(
             raise asyncio.CancelledError()
 
         if result.success:
-            output_size = 0
-            try:
-                if result.output_path and os.path.exists(result.output_path):
-                    output_size = os.path.getsize(result.output_path)
-            except OSError:
-                output_size = 0
-            # MLOps P-2：输出侧轻量质量信号（best-effort，失败不影响主流程）
-            # P2-9：解码输出图计算亮度是同步 CPU/IO 操作，移入线程避免阻塞事件循环
-            output_mean_luma = await asyncio.to_thread(compute_output_mean_luma, result.output_path or "")
-            # P2-1: VRAM 峰值落库（引擎 metadata.vram_peak_mb）
-            vram_peak_mb = float((getattr(result, "metadata", None) or {}).get("vram_peak_mb") or 0.0)
+            # P3-a：成功记账统一走 restore_accounting（体积/亮度/指标/质量熔断/泄漏检测/OOM 复位）；
+            # 亮度计算需解码输出图（阻塞操作），整体经 to_thread 执行（P2-9）
+            stats = await asyncio.to_thread(
+                record_success_outcome,
+                result,
+                model_size=model_size,
+                input_type=input_type,
+                task_id=task_id,
+            )
             await task_state_store.update(
                 task_id,
                 history_db,
@@ -109,51 +101,24 @@ async def run_task_with_state(
                 status="completed",
                 output_file=result.output_path,
                 processing_time=result.processing_time,
-                output_size_bytes=output_size,
-                vram_peak_mb=vram_peak_mb,
+                output_size_bytes=stats["output_size_bytes"],
+                vram_peak_mb=stats["vram_peak_mb"],
             )
-            # 推理指标记账（成本治理 P1-1）：/api/system/metrics 的推理计数由此点亮
-            metrics_collector.record_inference(
-                success=True,
-                duration=result.processing_time or 0.0,
-                model_size=model_size,
-                input_type=input_type,
-                output_mean_luma=output_mean_luma,
+            logger.info(
+                f"任务完成: {task_id}, 耗时 {result.processing_time:.1f}s, 输出 {stats['output_size_bytes']} 字节"
             )
-            # 评估 A3 整改：输出亮度喂入质量劣化熔断（阈值判定 + 告警 + 自动回滚钩子）。
-            # best-effort：熔断内部吞异常，不拖垮任务收尾路径
-            try:
-                quality_breaker.record_output_luma(output_mean_luma)
-            except Exception as qb_err:  # noqa: BLE001 — 观测面失败不影响主流程
-                logger.warning(f"质量劣化熔断记录失败（忽略）: {qb_err}")
-            # P2-4：显存泄漏自动告警（峰值落库后喂给趋势检测器）
-            if vram_peak_mb > 0:
-                try:
-                    vram_leak_detector.record(
-                        peak_mb=vram_peak_mb,
-                        model_size=model_size,
-                        input_type=input_type,
-                        task_id=task_id,
-                    )
-                except Exception as leak_err:  # noqa: BLE001 — 检测失败不影响主流程
-                    logger.warning(f"[{task_id}] 显存泄漏检测失败: {leak_err}")
-            # P2-12：成功推理复位 OOM 熔断器
-            oom_breaker.record_success()
-            logger.info(f"任务完成: {task_id}, 耗时 {result.processing_time:.1f}s, 输出 {output_size} 字节")
         else:
             error = result.error or "未知错误"
             await task_state_store.update(task_id, history_db, status="failed", error_message=error)
             await history_db.update_record(record_id, status="failed", error_message=error)
-            metrics_collector.record_inference(
-                success=False,
-                duration=result.processing_time or 0.0,
+            # P3-a：失败记账统一走 restore_accounting（推理失败指标 + OOM/RAM 熔断计数）
+            record_failure_outcome(
+                error,
                 model_size=model_size,
                 input_type=input_type,
+                duration=result.processing_time or 0.0,
+                task_id=task_id,
             )
-            # P2-12：OOM 失败计入熔断（非 OOM 失败重置连续计数）；
-            # 系统内存守卫（RAM）同属资源耗尽，同样计入熔断（评估 P2-2）
-            _has_failure, failure_type, _reason = classify_failure(message=error)
-            oom_breaker.record_failure(is_oom=(failure_type in (FailureType.OOM, FailureType.RAM)))
             logger.error(f"任务失败: {task_id}, 错误: {result.error}")
 
     except asyncio.CancelledError:

@@ -163,9 +163,9 @@ async def test_batch_video_resume_flag_is_set_from_first_attempt(tmp_path, monke
         )
     )
     monkeypatch.setattr(restore_service.model_registry, "get_engine", lambda: engine)
-    from app.integrated_app.services import restore_batch
+    from app.integrated_app.services import restore_accounting
 
-    monkeypatch.setattr(restore_batch, "compute_output_mean_luma", lambda _path: None)
+    monkeypatch.setattr(restore_accounting, "compute_output_mean_luma", lambda _path: None)
 
     app_config = {
         "retention": {"disk_min_free_gb": 0},
