@@ -686,7 +686,22 @@ class MCPServer:
         try:
             import os
 
-            from app.integrated_app.routes.restore.common import detect_media_type
+            from fastapi import HTTPException
+
+            from app.integrated_app.config import load_config
+            from app.integrated_app.routes.restore.common import assert_allowed_local_path, detect_media_type
+
+            # P0：MCP 入口与 HTTP 入口共用同一份路径白名单（runtime.security.allowed_base_dirs），
+            # 否则 MCP 工具会成为绕过 PathGuard 读取任意本地文件并写产物的旁路
+            mcp_config = load_config(strict=False)
+            try:
+                assert_allowed_local_path(media_path, mcp_config, message="不允许访问该路径（不在允许的目录范围内）")
+                if output_dir:
+                    assert_allowed_local_path(
+                        output_dir, mcp_config, message="不允许写入该路径（不在允许的目录范围内）"
+                    )
+            except HTTPException as exc:
+                return {"success": False, "message": str(exc.detail)}
 
             media_type = detect_media_type(os.path.splitext(media_path)[1])
             if media_type is None:

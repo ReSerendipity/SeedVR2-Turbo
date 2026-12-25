@@ -316,16 +316,19 @@ async def upload_and_restore(
         input_sha256 = await asyncio.to_thread(compute_file_sha256, input_path)
 
     elif folder_path and folder_path.strip():
-        folder = Path(folder_path.strip())
+        # P0：folder_path 与 file_path / scan-folder 同源，必须先过 PathGuard 白名单，
+        # 并复用限深限数遍历（原先直接 os.walk 任意目录 = 任意媒体文件读取 + 全盘枚举）
+        folder = common.assert_allowed_local_path(
+            folder_path.strip(), config, message="不允许访问该文件夹（不在允许的目录范围内）"
+        )
         if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
             raise HTTPException(status_code=400, detail=f"文件夹不存在: {folder_path}")
 
-        media_files = []
-        for root, _dirs, files in await asyncio.to_thread(lambda: list(os.walk(folder))):
-            for fname in sorted(files):
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in common.IMAGE_EXTENSIONS or ext in common.VIDEO_EXTENSIONS:
-                    media_files.append((os.path.join(root, fname), ext))
+        media_files, _truncated = await asyncio.to_thread(
+            common.collect_media_files_in_folder,
+            folder,
+            common.IMAGE_EXTENSIONS | common.VIDEO_EXTENSIONS,
+        )
         if not media_files:
             raise HTTPException(status_code=400, detail=f"文件夹中未找到图片或视频: {folder_path}")
         input_path, file_ext = media_files[0]

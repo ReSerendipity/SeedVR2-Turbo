@@ -346,6 +346,26 @@ def create_app(config: dict | None = None) -> FastAPI:
                 Exception: 任务提交失败时返回错误信息。
             """
             try:
+                # P0：引擎提交入口同样受路径白名单约束（与 /api/restore 同源），
+                # 避免成为绕过 PathGuard 直接提交任意本地路径的旁路
+                from app.integrated_app.security.path_guard import build_default_path_guard
+
+                _allowed_dirs = ((config.get("runtime", {}) or {}).get("security", {}) or {}).get(
+                    "allowed_base_dirs", ["outputs/", "data/uploads/"]
+                )
+                _guard = build_default_path_guard(os.getcwd(), list(_allowed_dirs))
+                if not input_path or not _guard.is_safe_path(input_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输入路径不在允许的目录范围内",
+                        status=403,
+                    )
+                if output_path and not _guard.is_safe_path(output_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输出路径不在允许的目录范围内",
+                        status=403,
+                    )
                 task_id = _engine_scheduler.submit(
                     engine_name=engine_name,
                     input_path=input_path,

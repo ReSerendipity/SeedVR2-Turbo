@@ -22,6 +22,7 @@ import logging
 import math
 import os
 from collections.abc import Sequence
+from pathlib import Path
 
 from fastapi import Depends, Form, HTTPException
 
@@ -30,6 +31,7 @@ from app.integrated_app.dependencies import get_config
 from app.integrated_app.exceptions import TaskQueueFullError
 from app.integrated_app.model_registry import model_registry
 from app.integrated_app.security.magic_check import validate_upload_magic
+from app.integrated_app.security.path_guard import build_default_path_guard
 from app.integrated_app.services.restore_service import (  # noqa: F401 — 再导出保持兼容
     build_retry_config,
     create_batch_item,
@@ -72,6 +74,79 @@ def queue_full_rejection(exc: TaskQueueFullError) -> HTTPException:
         detail=exc.message,
         headers={"Retry-After": "5"},
     )
+
+
+# folder_path 等「按本地路径提交」入口的遍历上限：防止超大目录树在请求内被完整
+# 枚举（既拖死事件循环，也构成对白名单内目录结构的大范围探测）
+MAX_FOLDER_SCAN_FILES = 50000
+MAX_FOLDER_SCAN_DEPTH = 16
+
+
+def assert_allowed_local_path(
+    path: str | Path,
+    config: dict | None,
+    *,
+    message: str = "不允许访问该路径（不在允许的目录范围内）",
+) -> Path:
+    """校验用户指定的本地路径位于白名单内，否则抛 403（P0：路径白名单统一入口）。
+
+    与 scan-folder / download / browse-dir 同源：``runtime.security.allowed_base_dirs``
+    （叠加默认 outputs/、data/uploads/）。所有接收本地路径的入口（folder_path、
+    file_path、MCP restore、引擎提交）都必须经过本函数，堵住「绕过上传校验直接
+    读取任意目录」的旁路。
+
+    Args:
+        path: 用户指定的本地路径（文件或目录）。
+        config: 应用配置字典。
+        message: 403 响应消息（不包含用户输入路径，避免目录探测回显）。
+
+    Returns:
+        Path: 原始路径对象（存在性/类型检查由调用方负责）。
+
+    Raises:
+        HTTPException: 403，路径不在白名单内。
+    """
+    security_cfg = ((config or {}).get("runtime", {}) or {}).get("security", {}) or {}
+    allowed_dirs = security_cfg.get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    guard = build_default_path_guard(os.getcwd(), list(allowed_dirs))
+    target = Path(path)
+    if not guard.is_safe_path(target):
+        logger.warning("本地路径不在白名单内，已拒绝: %s", target)
+        raise HTTPException(status_code=403, detail=message)
+    return target
+
+
+def collect_media_files_in_folder(
+    folder: Path,
+    extensions: set[str] | frozenset[str],
+    *,
+    max_files: int = MAX_FOLDER_SCAN_FILES,
+    max_depth: int = MAX_FOLDER_SCAN_DEPTH,
+) -> tuple[list[tuple[str, str]], bool]:
+    """限深限数收集文件夹内媒体文件（复用 scan-folder 的 _limited_walk）。
+
+    Args:
+        folder: 已通过白名单校验的根目录。
+        extensions: 允许的扩展名集合（小写，含点号）。
+        max_files: 最多收集的文件数（达到即截断）。
+        max_depth: 最大递归深度。
+
+    Returns:
+        ([(绝对路径, 小写扩展名), ...], 是否因达到上限被截断)
+    """
+    from app.integrated_app.routes.restore.scan import _limited_walk
+
+    media: list[tuple[str, str]] = []
+    for root, _dirs, files in _limited_walk(folder, max_depth):
+        for fname in sorted(files):
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in extensions:
+                continue
+            media.append((os.path.join(str(root), fname), ext))
+            if len(media) >= max_files:
+                logger.warning("文件夹媒体文件数达到上限 %d，已截断: %s", max_files, folder)
+                return media, True
+    return media, False
 
 
 async def ensure_model_loaded(model_manager, dit_model: str = "") -> None:

@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -184,17 +183,24 @@ async def batch_restore_from_folder(
         float((config.get("retention", {}) or {}).get("disk_min_free_gb", 5.0) or 0),
     )
 
-    folder = Path(folder_path.strip())
+    # P0：folder_path 必须先过 PathGuard 白名单（与 scan-folder / file_path 同源），
+    # 并复用限深限数遍历，禁止对任意目录做 os.walk 全量枚举
+    folder = common.assert_allowed_local_path(
+        folder_path.strip(), config, message="不允许访问该文件夹（不在允许的目录范围内）"
+    )
     if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
         raise HTTPException(status_code=400, detail=f"文件夹不存在：{folder_path}")
 
+    raw_files, _truncated = await asyncio.to_thread(
+        common.collect_media_files_in_folder,
+        folder,
+        common.IMAGE_EXTENSIONS | common.VIDEO_EXTENSIONS,
+    )
     media_files = []
-    for root, _dirs, files in await asyncio.to_thread(lambda: list(os.walk(folder))):
-        for fname in sorted(files):
-            ext = os.path.splitext(fname)[1].lower()
-            detected = common.detect_media_type(ext)
-            if detected:
-                media_files.append((os.path.join(root, fname), detected))
+    for path, ext in raw_files:
+        detected = common.detect_media_type(ext)
+        if detected:
+            media_files.append((path, detected))
 
     if task_type != "auto":
         media_files = [(p, t) for p, t in media_files if t == task_type]
