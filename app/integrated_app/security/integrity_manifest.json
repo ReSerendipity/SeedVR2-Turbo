@@ -1,18 +1,18 @@
 {
-  "generated_at": "2026-12-24T19:26:57.231940",
+  "generated_at": "2026-12-25T18:34:53.882892",
   "generator": "scripts/generate_integrity_manifest.py",
   "description": "核心安全模块 SHA256 完整性清单，用于启动时自检",
   "files": {
-    "app_server.py": "8fa16ebc2a83715736c710af5e20bbcdffc25363e150ba1162bac5a227fd173f",
+    "app_server.py": "9b35af7a0a76db1194bc00736900f93b043faee5812002638a791c304817354a",
     "config.py": "d7dfa5c5da1c9a853d05704e768e30a66eef9609c2550cdd04f62c27330eb0bb",
-    "model_manager.py": "c5b6e1575a02c94d57741fb85c5214743ed8babcce03e94b9924b99941e5090e",
+    "model_manager.py": "c00bb642b4c0eea64efce72a7022026f3d984263843b1864c81f6df98259fbcc",
     "security/path_guard.py": "c28d7118a71d9c69284e46139386baa1d0e6b29563cbae6dfb89a08a55e637a5",
     "security/integrity_check.py": "bc9e5d6ea29809d6a176cfc244214d3a84264ba333ac989fa817f8e3cab22aa6",
     "security/watermark.py": "4fd0598ac5d78caaa0b6acea23d6d7047a6a33f5fb7e68a3e41e9f036996b9c7",
     "security/integrity_selfcheck.py": "96c0272d76174be132c6eac9509e7169cc726a67b3cc09f6b64e296c765b0198",
     "middleware/csrf.py": "404ec306efaaaa702ad7a350fad574137d7b4819308e61ed71ccf80d75507c75",
-    "middleware/basic_auth.py": "a23f5f8952ab6bd9d7273a42b17fc8c0bf0d976215c76f65d0425f8ed57d3400",
-    "middleware/rate_limit.py": "bb1fe2ce780e097fb9bc48b2c76c232f9bf6be9d5991c0b6969dcc84dbb672db",
-    "engines/seedvr2_engine.py": "e2f653753569f71216467e302589894fa7f34e0cd276f046873d436a609b6524"
+    "middleware/basic_auth.py": "5dde6427484f3cfc06ba6cbd42aa83b8617c890ba511cac5a73c1c9501c1bbae",
+    "middleware/rate_limit.py": "4bddfb9dfa1c4431e80d78ebb62fa25201d41d4cf89f99fd1e1248149cdab17a",
+    "engines/seedvr2_engine.py": "4e65d3efd7ae853a6b93b025b907a7589364b763da216d0bc3fae901695432f5"
   }
 }
