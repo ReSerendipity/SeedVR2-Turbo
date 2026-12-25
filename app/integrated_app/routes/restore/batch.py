@@ -269,7 +269,22 @@ async def batch_restore_from_folder(
     batch_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
 
     batch_results = [common.create_batch_item(path) for path, _ in media_files]
-    await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    try:
+        await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    except Exception as create_err:  # noqa: BLE001 — P2-13：并发同键竞态回退为幂等命中
+        existing_task = await history_db.get_task(batch_id) if client_key is not None else None
+        if existing_task is None:
+            raise
+        logger.info(f"幂等并发命中：batch_id={client_key} 已由并发请求创建，返回既有任务（{create_err}）")
+        return respond_success(
+            {
+                "batch_id": client_key,
+                "record_id": existing_task.record_id,
+                "status": existing_task.status,
+                "duplicate": True,
+                "message": "幂等命中：同键批量任务已存在，未重复创建",
+            }
+        )
     common.get_task_cache().update(
         batch_id,
         **{

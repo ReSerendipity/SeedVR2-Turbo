@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import threading
 import time
 import weakref
 from collections.abc import AsyncGenerator
@@ -54,11 +55,17 @@ class EventBus:
         _lock: 保护订阅/取消订阅操作的 asyncio 锁。
     """
 
+    _QUEUE_MAXSIZE = 256
+    """单订阅者事件队列上限（P2-12：慢消费者不再无界堆积内存）。"""
+
     def __init__(self):
         """初始化 EventBus，创建空的订阅者集合和锁。"""
         self._subscribers: weakref.WeakSet[asyncio.Queue] = weakref.WeakSet()
         self._session_map: dict[int, str | None] = {}
         self._lock = asyncio.Lock()
+        # P2-12：跨线程发布（模型状态桥接等）与事件循环内订阅/退订并发访问
+        # WeakSet/_session_map 时用线程锁保护，避免迭代期间集合变化抛 RuntimeError
+        self._thread_lock = threading.Lock()
 
     async def subscribe(self, session_id: str | None = None) -> asyncio.Queue:
         """订阅事件流，返回一个用于接收事件的 asyncio.Queue。
@@ -66,16 +73,20 @@ class EventBus:
         调用方应在连接结束后调用 unsubscribe() 清理资源；
         也可依赖 WeakSet 自动回收。
 
+        P2-12：队列设上限（_QUEUE_MAXSIZE），慢消费者不再无限堆积内存；
+        满时 publish 丢弃事件并告警（与 task_events 同语义）。
+
         Args:
             session_id: 订阅者的会话 ID，用于事件过滤。为 None 时接收所有事件。
 
         Returns:
             新创建的 asyncio.Queue 实例，订阅者从此队列获取事件。
         """
-        queue: asyncio.Queue = asyncio.Queue()
+        queue: asyncio.Queue = asyncio.Queue(maxsize=self._QUEUE_MAXSIZE)
         async with self._lock:
-            self._subscribers.add(queue)
-            self._session_map[id(queue)] = session_id
+            with self._thread_lock:
+                self._subscribers.add(queue)
+                self._session_map[id(queue)] = session_id
         return queue
 
     async def unsubscribe(self, queue: asyncio.Queue):
@@ -85,8 +96,9 @@ class EventBus:
             queue: 之前通过 subscribe() 获取的队列实例。
         """
         async with self._lock:
-            self._subscribers.discard(queue)
-            self._session_map.pop(id(queue), None)
+            with self._thread_lock:
+                self._subscribers.discard(queue)
+                self._session_map.pop(id(queue), None)
 
     def publish(self, event_type: str, data: Any = None, target_session: str | None = None):
         """发布事件到所有活跃订阅者。
@@ -108,12 +120,13 @@ class EventBus:
             "data": data if data is not None else {},
             "timestamp": time.time(),
         }
-        for queue in list(self._subscribers):
+        # P2-12：锁内取快照（队列 + 会话映射），锁外投递
+        with self._thread_lock:
+            snapshot = [(queue, self._session_map.get(id(queue))) for queue in list(self._subscribers)]
+        for queue, sub_session in snapshot:
             # 会话过滤: 若指定了 target_session，仅投递给匹配的订阅者
-            if target_session is not None:
-                sub_session = self._session_map.get(id(queue))
-                if sub_session != target_session:
-                    continue
+            if target_session is not None and sub_session != target_session:
+                continue
             try:
                 queue.put_nowait(event)
             except asyncio.QueueFull:
@@ -128,7 +141,8 @@ class EventBus:
         Returns:
             订阅者数量。
         """
-        return len(self._subscribers)
+        with self._thread_lock:
+            return len(self._subscribers)
 
 
 event_bus = EventBus()
