@@ -23,7 +23,7 @@ import pytest
 
 from app.integrated_app.exceptions import InsufficientVramError
 from app.integrated_app.services import restore_service
-from tests.conftest import csrf_post
+from tests.conftest import allow_tmp_in_whitelist, csrf_post
 
 
 def _gpu_info(available_mb: int = 1024, allocated_mb: int = 1024, total_mb: int = 8192) -> dict:
@@ -305,6 +305,7 @@ class TestVramPreflightRouteWiring:
         import app.integrated_app.routes.restore.upload as upload_module
 
         monkeypatch.setattr(upload_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         self._bypass_disk_preflight(monkeypatch)
 
         def _boom(*args, **kwargs):
@@ -321,6 +322,7 @@ class TestVramPreflightRouteWiring:
         import app.integrated_app.routes.restore.upload as upload_module
 
         monkeypatch.setattr(upload_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         self._bypass_disk_preflight(monkeypatch)
         monkeypatch.setattr(
             upload_module,
@@ -338,6 +340,7 @@ class TestVramPreflightRouteWiring:
         import app.integrated_app.routes.restore.upload as upload_module
 
         monkeypatch.setattr(upload_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         self._bypass_disk_preflight(monkeypatch)
         captured: dict = {}
 
@@ -359,6 +362,7 @@ class TestVramPreflightRouteWiring:
         import app.integrated_app.routes.restore.batch as batch_module
 
         monkeypatch.setattr(batch_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         self._bypass_disk_preflight(monkeypatch)
 
         def _boom(*args, **kwargs):
@@ -375,6 +379,7 @@ class TestVramPreflightRouteWiring:
         import app.integrated_app.routes.restore.batch as batch_module
 
         monkeypatch.setattr(batch_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         self._bypass_disk_preflight(monkeypatch)
         monkeypatch.setattr(
             batch_module,

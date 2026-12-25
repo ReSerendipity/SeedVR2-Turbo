@@ -174,7 +174,7 @@ async def batch_restore_from_folder(
         )
 
     # 自动加载模型：未加载（或尺寸不符）时先加载再修复
-    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
+    # （P2-19：移到磁盘预检/目录与媒体校验之后，非法请求不再触发耗时模型加载）
 
     # 磁盘空间预检（成本治理 P0-1）：空间不足直接 507（DiskSpaceError → 全局处理器），
     # 避免任务入队后静默失败
@@ -210,6 +210,9 @@ async def batch_restore_from_folder(
 
     # P1-2：批量入口对齐上传分支的输入防线（大小 + 魔数），堵旁路校验缺口
     common.validate_local_media_files(media_files, config)
+
+    # P2-19：输入/目录/磁盘校验全部通过后再触发模型自动加载
+    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     actual_type = task_type if task_type != "auto" else media_files[0][1]
 

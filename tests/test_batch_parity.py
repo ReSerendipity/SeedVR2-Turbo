@@ -18,7 +18,7 @@ from PIL import Image
 from app.integrated_app.services import restore_batch as rb
 from app.integrated_app.services.task_state import task_state_store
 from app.integrated_app.spec import capped_double_res_target, double_res_tile_params
-from tests.conftest import csrf_post
+from tests.conftest import allow_tmp_in_whitelist, csrf_post
 
 MP4_HEADER = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
 
@@ -124,6 +124,7 @@ class TestBatchEndpointVideoParams:
 
         monkeypatch.setattr(batch_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
         monkeypatch.setattr(common_module, "ensure_disk_space", lambda *a, **k: None)
+        allow_tmp_in_whitelist(test_app, tmp_path)
         folder = tmp_path / "vids"
         folder.mkdir()
         (folder / "clip.mp4").write_bytes(MP4_HEADER)

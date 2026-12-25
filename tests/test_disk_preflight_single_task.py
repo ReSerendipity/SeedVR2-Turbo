@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.conftest import csrf_post
+from tests.conftest import allow_tmp_in_whitelist, csrf_post
 
 
 @pytest.mark.integration
@@ -32,6 +32,7 @@ class TestSingleTaskDiskPreflight:
         folder.mkdir()
         Image.new("RGB", (8, 8)).save(folder / "in.png")
         monkeypatch.setattr(upload_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         # 模拟磁盘剩余 1GB < 最低要求 5GB（retention.disk_min_free_gb 默认值）
         monkeypatch.setattr(
             restore_service.shutil,
@@ -55,6 +56,7 @@ class TestSingleTaskDiskPreflight:
         folder.mkdir()
         Image.new("RGB", (8, 8)).save(folder / "in.png")
         monkeypatch.setattr(batch_module, "gpu_manager", SimpleNamespace(is_gpu_available=True))
+        allow_tmp_in_whitelist(test_app, tmp_path)
         monkeypatch.setattr(
             restore_service.shutil,
             "disk_usage",
