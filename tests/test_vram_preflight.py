@@ -22,7 +22,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.integrated_app.exceptions import InsufficientVramError
-from app.integrated_app.services import restore_service
+
+# P3-d：restore_service 兼容 shim 已移除，patch 必须打在实现模块 restore_preflight 上
+from app.integrated_app.services import restore_preflight as restore_service
 from tests.conftest import allow_tmp_in_whitelist, csrf_post
 
 
