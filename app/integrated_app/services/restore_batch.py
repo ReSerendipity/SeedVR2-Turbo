@@ -112,8 +112,17 @@ async def process_batch_background(
     )
 
     results = cached["results"]
-    completed = 0
-    failed = 0
+    if results_to_update is not None:
+        # P1-5：重试场景 results 里已有上一轮结果（已完成项保持 completed），
+        # 计数必须续算——历史实现从 0 重来并在每步覆盖缓存，重试 2 个失败文件后
+        # 进度会显示 completed=2/total=10
+        completed = sum(1 for r in results if r.get("status") == "completed")
+        failed = 0
+        # 缓存里的 failed 计数同步清零（重试前失败项已被端点重置为 pending）
+        task_state_store.update_cached(batch_id, completed=completed, failed=0)
+    else:
+        completed = 0
+        failed = 0
     engine = model_registry.get_engine()
 
     # D9：批量进度 SSE 事件推送（发布到 task_event_bus，按 batch_id 分片；
@@ -240,13 +249,32 @@ async def process_batch_background(
             try:
                 from PIL import Image
 
+                from app.integrated_app.spec import (
+                    capped_double_res_target,
+                    double_res_tile_params,
+                    resolve_max_output_side,
+                )
+
                 with Image.open(media_path) as im:
                     width, height = im.size
+                if width > 0 and height > 0:
                     short_edge = min(width, height)
-                    target_res = short_edge * 2
+                    # P1-7：复用单任务链路的像素上限（8MP）与 inference.max_output_side
+                    # 钳位，历史实现直接 short_edge*2 会绕过上限导致大图显存超卖
+                    target_res = capped_double_res_target(
+                        width,
+                        height,
+                        max_output_side=resolve_max_output_side(app_config),
+                    )
+                    tile_size, tile_overlap = double_res_tile_params(short_edge)
                     current_config["resolution"] = target_res
+                    current_config["encode_tile_size"] = tile_size
+                    current_config["encode_tile_overlap"] = tile_overlap
+                    current_config["decode_tile_size"] = tile_size
+                    current_config["decode_tile_overlap"] = tile_overlap
                     logger.info(
-                        f"[double_res] 文件 {os.path.basename(media_path)}: 图片尺寸 {width}x{height} -> 短边 {short_edge} -> 分辨率 {target_res}"
+                        f"[double_res] 文件 {os.path.basename(media_path)}: 图片尺寸 {width}x{height} "
+                        f"-> 短边 {short_edge} -> 分辨率 {target_res}"
                     )
             except Exception as e:
                 logger.warning(f"[double_res] 无法读取图片尺寸 {media_path}, 保留原分辨率：{e}")
@@ -321,7 +349,7 @@ async def process_batch_background(
                         _emit_progress()
 
                     engine.set_progress_callback(progress_callback)
-                    # OOM 降级可能向 current_config 注入 blocks_to_swap；
+                    # OOM 降级可能向 current_config 注入 blocks_to_swap / tile 参数；
                     # 仅在键存在时传入，避免用 0 覆盖引擎默认的 blockswap 配置
                     infer_kwargs = {
                         "resolution": current_config["resolution"],
@@ -331,8 +359,19 @@ async def process_batch_background(
                         # 首次尝试就保留段帧，失败后的重试才有可校验的续跑素材。
                         "resume_frames": (max_retries > 0),
                     }
-                    if "blocks_to_swap" in current_config:
-                        infer_kwargs["blocks_to_swap"] = current_config["blocks_to_swap"]
+                    # P1-4：与单任务链路对齐透传 blocks_to_swap / batch_size /
+                    # force_reload_dit 及 VAE tile（tile 键让 TILE_DECREASE 生效）
+                    for key in (
+                        "blocks_to_swap",
+                        "batch_size",
+                        "force_reload_dit",
+                        "encode_tile_size",
+                        "encode_tile_overlap",
+                        "decode_tile_size",
+                        "decode_tile_overlap",
+                    ):
+                        if key in current_config:
+                            infer_kwargs[key] = current_config[key]
                     result = await engine.infer_video(
                         video_path=media_path,
                         output_dir=output_dir,
