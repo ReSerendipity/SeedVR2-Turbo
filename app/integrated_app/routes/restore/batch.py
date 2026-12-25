@@ -239,18 +239,29 @@ async def batch_restore_from_folder(
         params = ImageRestoreParams(**image_fields)
         task_config = params.model_dump()
     else:
+        # P1-4：视频批量与单任务链路（upload.py）透传同一组字段，此前漏掉
+        # blocks_to_swap / batch_size / force_reload_dit 导致表单值被静默丢弃
         params = VideoRestoreParams(
             seed=raw_params.seed,
             resolution=raw_params.resolution,
             max_resolution=raw_params.max_resolution,
             cache_model=raw_params.dit_cache_model,
+            blocks_to_swap=raw_params.blocks_to_swap,
+            batch_size=raw_params.batch_size,
+            force_reload_dit=raw_params.force_reload_dit,
         )
-        task_config = {
-            "resolution": params.resolution,
-            "max_resolution": params.max_resolution,
-            "cache_model": params.cache_model,
-            "seed": params.seed,
-        }
+        task_config = params.model_dump()
+        # 与单任务链路对齐：VAE tile 以引擎当前配置为基线（OOM 降级阶梯的
+        # TILE_DECREASE 依赖这些键存在于任务配置中才会生效）
+        vae_cfg = (config.get("model", {}) or {}).get("vae", {}) or {}
+        task_config.update(
+            {
+                "encode_tile_size": int(vae_cfg.get("encode_tile_size", 1024) or 1024),
+                "encode_tile_overlap": int(vae_cfg.get("encode_tile_overlap", 128) or 0),
+                "decode_tile_size": int(vae_cfg.get("decode_tile_size", 1024) or 1024),
+                "decode_tile_overlap": int(vae_cfg.get("decode_tile_overlap", 128) or 0),
+            }
+        )
 
     batch_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
 

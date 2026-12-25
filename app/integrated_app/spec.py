@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -274,6 +275,72 @@ def double_res_tile_params(short_edge: int) -> tuple[int, int]:
     tile_size = max(64, int(short_edge))
     tile_overlap = max(0, min(int(short_edge * 0.5), tile_size // 2))
     return tile_size, tile_overlap
+
+
+DOUBLE_RES_MAX_PIXELS = 8_000_000
+"""两倍模式下输出像素上限（约 4K/8MP）。
+
+「短边×2」意味着**像素数变成 4 倍**。一张 1672×941 的图会被放大到 3344×1882
+（≈6.3MP），VAE 解码峰值实测 5.45GB（tile=1024），叠加 DiT 常驻 6.3GB 后
+12GB 卡直接显存超卖 → WDDM 分页 → 表现为静默卡死（2026-09-10 实测）。
+"""
+
+DEFAULT_MAX_OUTPUT_SIDE = 6144
+"""服务端输出长边硬上限默认值（像素）；config.yaml inference.max_output_side 可覆盖。"""
+
+
+def resolve_max_output_side(config: dict | None) -> int:
+    """读取服务端输出长边硬上限（0 表示不限制，配置非法时退回默认 6144）。
+
+    Args:
+        config: 应用配置字典。
+
+    Returns:
+        非负整数像素上限。
+    """
+    raw = ((config or {}).get("inference", {}) or {}).get("max_output_side", DEFAULT_MAX_OUTPUT_SIDE)
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_OUTPUT_SIDE
+
+
+def capped_double_res_target(
+    width: int,
+    height: int,
+    *,
+    max_output_side: int = 0,
+    max_pixels: int = DOUBLE_RES_MAX_PIXELS,
+) -> int:
+    """两倍模式最终目标分辨率：短边×2 → 像素上限按比例回缩 → 单边硬上限钳位。
+
+    单任务（common.enforce_double_resolution_if_enabled）与批量
+    （restore_batch.process_batch_background）共用同一实现，避免批量链路绕过上限。
+
+    Args:
+        width: 输入宽度（px）。
+        height: 输入高度（px）。
+        max_output_side: 服务端单边硬上限（0=不限制）。
+        max_pixels: 输出像素上限（默认 8MP）。
+
+    Returns:
+        目标短边像素（int）；宽高非法返回 0。
+    """
+    if width <= 0 or height <= 0:
+        return 0
+    short_edge = min(width, height)
+    target_res = short_edge * 2
+    input_pixels = width * height
+    if input_pixels > 0 and max_pixels > 0:
+        projected_pixels = input_pixels * (target_res / short_edge) ** 2
+        if projected_pixels > max_pixels:
+            capped_res = int(short_edge * math.sqrt(max_pixels / input_pixels))
+            capped_res = max(8, (capped_res // 8) * 8)
+            if capped_res < target_res:
+                target_res = capped_res
+    if max_output_side > 0 and target_res > max_output_side:
+        target_res = max_output_side
+    return target_res
 
 
 def latent_spatial_size(width: int, height: int) -> tuple[int, int]:
