@@ -6,7 +6,7 @@
         </button>
         <div class="sv-sys-widget-body collapsed" id="sysWidgetBody">
             <span class="sw-item">
-                <span class="sv-status-dot online" id="statusDot"></span>
+                <span class="sv-status-dot reconnecting" id="statusDot" title="{{ t('system.connection_failed') }}"></span>
             </span>
             <span class="sw-item sw-item-hide-mobile">
                 SeedVR2 v{{ app_version | default('?') }}

@@ -21,7 +21,9 @@
         }
         var p = method === 'POST'
             ? window.SeedVR2Core.api.post(path, body || {})
-            : window.SeedVR2Core.api.get(path);
+            : (method === 'GET'
+                ? window.SeedVR2Core.api.get(path)
+                : Promise.resolve({ success: false, error: { message: 'Unsupported method: ' + method } }));
         return p.catch(function (err) {
             return { success: false, error: { message: err && err.message ? err.message : String(err) } };
         });
@@ -177,6 +179,17 @@
     }
 
     function renderProgress() {
+        // 先把所有模型行复位到非运行态，再叠加当前 tasks：任务从列表消失后不残留运行中进度条
+        document.querySelectorAll('#dlModelList .dl-model-item').forEach(function (row) {
+            var wrap = row.querySelector('[data-role="progress"]');
+            var text = row.querySelector('[data-role="progress-text"]');
+            var btn = row.querySelector('[data-role="action"]');
+            var cancelBtn = row.querySelector('[data-role="cancel"]');
+            if (wrap) wrap.classList.add('dl-hidden');
+            if (text) text.classList.add('dl-hidden');
+            if (btn) btn.classList.remove('dl-hidden');
+            if (cancelBtn) cancelBtn.classList.add('dl-hidden');
+        });
         var tasks = state.tasks || [];
         var runtimeTask = null;
         tasks.forEach(function (task) {
@@ -209,7 +222,17 @@
         }
         var anyRunning = tasks.some(function (task) { return !task.finished; });
         if (anyRunning && !pollTimer) startPolling();
-        if (!anyRunning && pollTimer) { stopPolling(); refresh(); }
+        if (!anyRunning && pollTimer) {
+            stopPolling();
+            // 停止轮询后单独拉取一次最新模型安装状态（保证 status 快照在 progress 终态之后获取）
+            api('/api/downloads/status').then(function (statusResp) {
+                if (statusResp && statusResp.success) {
+                    state.status = statusResp.data;
+                    renderStatus();
+                }
+                renderProgress();
+            });
+        }
     }
 
     function refresh() {
@@ -241,9 +264,19 @@
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     }
 
+    function setBusyUi(on) {
+        var rtBtn = document.getElementById('dlInstallRuntime');
+        if (rtBtn) rtBtn.disabled = on;
+        document.querySelectorAll('#dlModelList [data-role="action"]').forEach(function (b) { b.disabled = on; });
+    }
+
     function startTask(kind, target, btn) {
-        if (busy) return;
+        if (busy) {
+            showError(t('downloads.preparing'));
+            return;
+        }
         busy = true;
+        setBusyUi(true);
         showError('');
         var originalText = btn ? btn.textContent : '';
         if (btn) {
@@ -267,33 +300,40 @@
             .catch(function (err) { showError(String(err)); })
             .then(function () {
                 busy = false;
-                if (btn) {
-                    btn.disabled = false;
-                    btn.textContent = originalText;
-                }
+                setBusyUi(false);
+                if (btn) btn.textContent = originalText;
+                renderProgress();
             });
+    }
+
+    function handleActionResult(resp) {
+        if (!resp || resp.success === false) {
+            var msg = (resp && resp.error && resp.error.message) ? resp.error.message : t('downloads.error');
+            showError(t('downloads.error') + ': ' + msg);
+            SeedVR2.toast(msg, 'error', 8000);
+        }
+        return refresh();
     }
 
     function cancelTask(kind, target) {
         api('/api/downloads/cancel', {
             method: 'POST',
             body: JSON.stringify({ kind: kind, target: target || '' })
-        }).then(refresh);
+        }).then(handleActionResult);
     }
 
     async function uninstallModel(id) {
-        // 统一确认弹窗（D3）：不用原生 confirm，危险操作走红色确认按钮
         const ok = await SeedVR2.confirmAsync(t('downloads.uninstall'), t('downloads.confirm_uninstall'), { danger: true });
         if (!ok) return;
         api('/api/downloads/uninstall', { method: 'POST', body: JSON.stringify({ kind: 'model', target: id }) })
-            .then(refresh);
+            .then(handleActionResult);
     }
 
     async function uninstallRuntime() {
         const ok = await SeedVR2.confirmAsync(t('downloads.uninstall'), t('downloads.confirm_uninstall_runtime'), { danger: true });
         if (!ok) return;
         api('/api/downloads/uninstall', { method: 'POST', body: JSON.stringify({ kind: 'runtime', target: '' }) })
-            .then(refresh);
+            .then(handleActionResult);
     }
 
     document.getElementById('dlInstallRuntime').addEventListener('click', function () { startTask('runtime', '', this); });

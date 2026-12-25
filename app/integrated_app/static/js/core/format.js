@@ -15,6 +15,8 @@
      * @returns {string} 格式化后的文件大小字符串
      */
     function formatFileSize(bytes) {
+        bytes = Number(bytes);
+        if (!Number.isFinite(bytes) || bytes < 0) return '--';
         if (bytes === 0) return '0 B';
         const k = 1024;
         const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -32,6 +34,7 @@
         if (!isoString) return '--';
         try {
             const date = new Date(isoString);
+            if (Number.isNaN(date.getTime())) return String(isoString);
             const localeMap = { zh: 'zh-CN', 'zh-TW': 'zh-TW', en: 'en-US', ja: 'ja-JP', fr: 'fr-FR' };
             const currentLocale = window.__LOCALE__ || 'zh';
             return date.toLocaleString(localeMap[currentLocale] || 'zh-CN', {

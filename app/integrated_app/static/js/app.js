@@ -28,6 +28,7 @@ const SeedVR2 = (() => {
 
     const { toast } = Components.toast;
     const { confirm, confirmAsync, promptAsync, openModal, closeModal } = Components.modal;
+    // 将顶层弹窗关闭统一交给 Components.modal（含 data-dismissible 与自定义钩子）。
     const { fetchLicenseState, acceptLicense } = Components.license;
     const { setupUploadZone, setupPasteUpload } = Components.upload;
     const { initGlobalSSE } = Components.sse;
@@ -123,6 +124,12 @@ const SeedVR2 = (() => {
 
         // HTMX全局错误联动Toast
         if (typeof htmx !== 'undefined') {
+            // HTMX 若发起非安全请求，同样携带 Double-Submit CSRF 头（兜底任何未来 hx-post）
+            document.body.addEventListener('htmx:configRequest', (evt) => {
+                if (evt.detail && evt.detail.headers && (evt.detail.verb || 'GET').toUpperCase() !== 'GET') {
+                    evt.detail.headers['X-CSRF-Token'] = getCsrfToken() || '';
+                }
+            });
             document.body.addEventListener('htmx:responseError', (evt) => {
                 const xhr = evt.detail.xhr;
                 let msg = `${t('error.request_failed')} (${xhr.status})`;
@@ -177,8 +184,8 @@ const SeedVR2 = (() => {
             });
         })();
 
-        // D8 任务中心角标与抽屉（跨页）
-        initTaskCenter();
+        // D8 任务中心角标与抽屉（跨页）——各子模块初始化隔离异常，单模块失败不阻断全局初始化
+        try { initTaskCenter(); } catch (e) { console.error('initTaskCenter failed:', e); }
 
         // 移动端导航切换
         const btnToggleNav = document.getElementById('btnToggleNav');
@@ -225,9 +232,9 @@ const SeedVR2 = (() => {
         }
 
         // 历史记录右键菜单交互（E2 外置到 components/context-menu.js）
-        initContextMenu();
+        try { initContextMenu(); } catch (e) { console.error('initContextMenu failed:', e); }
 
-        // 点击模态框外部关闭（带退出动画）
+        // 点击模态框外部关闭（尊重 data-dismissible="false" 与自定义 close hook）
         document.querySelectorAll('.sv-modal-overlay').forEach(overlay => {
             overlay.addEventListener('click', (e) => {
                 if (e.target === overlay) {
@@ -236,13 +243,12 @@ const SeedVR2 = (() => {
             });
         });
 
-        // ESC键关闭模态框与右键菜单
+        // ESC 仅关闭视觉最顶层可关闭模态框与右键菜单（不连锁关闭多层弹窗）
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
-                document.querySelectorAll('.sv-modal-overlay.show').forEach(modal => {
-                    closeModal(modal.id);
-                });
+                const closed = Components.modal.closeTopModal ? Components.modal.closeTopModal() : false;
                 closeContextMenu();
+                return closed;
             }
         });
 
@@ -278,6 +284,8 @@ const SeedVR2 = (() => {
             } catch (e) { /* ignore */ }
         }
         updateWidgetMemory();
+        const _memTimer = setInterval(() => { if (!document.hidden) updateWidgetMemory(); }, 15000);
+        window.addEventListener('pagehide', () => clearInterval(_memTimer), { once: true });
 
         // 定期更新状态栏时间（i18n格式）
         const localeMap = { zh: 'zh-CN', 'zh-TW': 'zh-TW', en: 'en-US', ja: 'ja-JP', fr: 'fr-FR' };
@@ -294,28 +302,14 @@ const SeedVR2 = (() => {
         });
 
 
-        // ===== 修复页面持久化会话 =====
-        // 页面卸载/切页前保存当前修复状态
-        window.addEventListener('pagehide', function() {
-            saveRestoreSession();
-        });
-        window.addEventListener('beforeunload', function() {
-            saveRestoreSession();
-        });
-        // 页面切回时恢复会话
-        document.addEventListener('DOMContentLoaded', function() {
-            if (document.getElementById('restoreUploadZone') ||
-                document.getElementById('previewArea')) {
-                setTimeout(function() { restoreRestoreSession(); }, 50);
-            }
-        });
-        // 5 秒进度快照定时器已移除（B4）：会话恢复为空实现，定时写入无收益
+        // ===== 修复页面遗留会话键清理（无有效会话恢复需求，移除 pagehide/beforeunload 双写） =====
+        if (typeof restoreRestoreSession === 'function') {
+            restoreRestoreSession();
+        }
 
-        // 表单验证
-        initFormValidation();
-
-        // Shrink参数联动
-        initShrinkToggle();
+        // 表单验证与参数联动
+        try { initFormValidation(); } catch (e) { console.error('initFormValidation failed:', e); }
+        try { initShrinkToggle(); } catch (e) { console.error('initShrinkToggle failed:', e); }
 
         // 移动端参数面板折叠
         if (window.matchMedia('(max-width: 768px)').matches) {

@@ -74,7 +74,14 @@
         _align() {
             const img = this.img;
             if (!img.complete || img.naturalWidth <= 0) {
-                img.addEventListener('load', () => this._align(), { once: true });
+                // 同一 viewer 等待同一张图只挂一个 load 监听并绑定生命周期 signal，避免 resize 叠加监听器
+                if (!this._pendingLoadBound) {
+                    this._pendingLoadBound = true;
+                    img.addEventListener('load', () => {
+                        this._pendingLoadBound = false;
+                        if (this.signal && !this.signal.aborted) this._align();
+                    }, { once: true, signal: this.signal });
+                }
                 return;
             }
             this.natW = img.naturalWidth;

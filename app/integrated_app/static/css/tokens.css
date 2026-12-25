@@ -332,6 +332,17 @@
     --sv-text-xl: 1.4rem;
     --sv-text-2xl: 1.75rem;
     --sv-text-3xl: 2.25rem;
+
+    /* F8 断点收敛：4 档唯一口径（文档变量；媒体查询仍用数值字面量） */
+    --sv-bp-mobile: 768px;
+    --sv-bp-drawer: 1100px;
+    --sv-bp-wide: 1600px;
+
+    /* F7 按钮体系统一：三套类名共享尺寸/语义 token（旧类名保留为别名，零视觉回归） */
+    --sv-btn-radius: var(--sv-radius);
+    --sv-btn-height-sm: 32px;
+    --sv-btn-height-md: 38px;
+    --sv-btn-height-lg: 44px;
 }
 
 /* 主题切换过渡动画 - 精简box-shadow避免重绘开销 */
@@ -360,24 +371,6 @@
     transition: none !important;
 }
 
-
-/* ===== F8 断点收敛：4 档唯一口径（文档变量；媒体查询仍用数值字面量） =====
-   ≤768 手机 / 769–1100 平板与窄窗 / ≥1101 桌面 / ≥1600 宽屏
-   CSS 媒体查询不支持 var()，故此处以变量记录断点供 JS/文档对齐；
-   style.css 分层与 @media 收敛保持既有级联顺序，避免破坏已验证的响应式布局。 */
-:root {
-    --sv-bp-mobile: 768px;
-    --sv-bp-drawer: 1100px;
-    --sv-bp-wide: 1600px;
-}
-
-/* ===== F7 按钮体系统一：三套类名共享尺寸/语义 token（旧类名保留为别名，零视觉回归） ===== */
-:root {
-    --sv-btn-radius: var(--sv-radius);
-    --sv-btn-height-sm: 32px;
-    --sv-btn-height-md: 38px;
-    --sv-btn-height-lg: 44px;
-}
 
 /* ===== F7/F8：导航图标按钮统一 ≥44px 触控目标（新增任务中心按钮后避免挤压） ===== */
 .sv-nav-icon-btn,

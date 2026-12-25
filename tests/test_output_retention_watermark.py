@@ -192,7 +192,11 @@ class TestPeriodicWatermarkWiring:
                 list_output_dirs=_dirs,
             )
         )
-        await asyncio.sleep(0.3)
+        # 轮询等待而非固定 0.3s，避免全量套件负载下后台任务调度延迟造成假失败
+        for _ in range(30):
+            if not (target / "old.mp4").exists():
+                break
+            await asyncio.sleep(0.05)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

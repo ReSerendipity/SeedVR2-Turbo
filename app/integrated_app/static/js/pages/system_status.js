@@ -2,7 +2,10 @@
 document.addEventListener('DOMContentLoaded', () => {
     // E1：i18n 取词统一走 core/i18n（SeedVR2.t）
     const tr = (key) => SeedVR2.t(key);
+    let _statusLoading = false;
     async function loadStatus() {
+        if (_statusLoading) return;
+        _statusLoading = true;
         try {
             const health = await SeedVR2.api.get('/api/system/health');
 
@@ -28,12 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const memRingValue = document.getElementById('memRingValue');
                 if (memRingValue) memRingValue.textContent = memPctText;
 
-                // 根据内存使用率改变颜色
-                if (memPct > 85) {
-                    if (memFill) memFill.style.stroke = 'var(--sv-danger)';
-                } else if (memPct > 70) {
-                    if (memFill) memFill.style.stroke = 'var(--sv-warning)';
-                }
+                // 根据内存使用率改变颜色（回落到正常区间必须复位默认色）
+                if (memFill) memFill.style.stroke = memPct > 85 ? 'var(--sv-danger)' : (memPct > 70 ? 'var(--sv-warning)' : '');
             }
 
             // 运行时间
@@ -83,12 +82,13 @@ document.addEventListener('DOMContentLoaded', () => {
                         document.getElementById('gpuCudaVer').textContent = gpuInfo.cuda_version || '--';
                         document.getElementById('gpuDriverVer').textContent = gpuInfo.driver_version || '--';
 
-                        // 显存使用率颜色
-                        if (usedPct > 90) {
-                            if (vramFill) vramFill.style.stroke = 'var(--sv-danger)';
-                        } else if (usedPct > 75) {
-                            if (vramFill) vramFill.style.stroke = 'var(--sv-warning)';
-                        }
+                    // 显存使用率颜色（回落时复位）
+                    if (vramFill) vramFill.style.stroke = usedPct > 90 ? 'var(--sv-danger)' : (usedPct > 75 ? 'var(--sv-warning)' : '');
+                    // GPU 从不可用恢复时重新显示之前隐藏的环/条
+                    const ringBack = document.getElementById('gpuVramRing');
+                    if (ringBack) SvVisibility.show(ringBack);
+                    const barBack = document.querySelector('.sv-gauge-bar');
+                    if (barBack) SvVisibility.show(barBack);
                     } catch (e) {
                         document.getElementById('gpuVramTotal').textContent = 'N/A';
                     }
@@ -133,6 +133,8 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('Failed to load system status:', err);
             document.getElementById('serviceStatus').innerHTML =
                 `<span class="sv-status-dot error"></span> ${tr('system.connection_failed')}`;
+        } finally {
+            _statusLoading = false;
         }
     }
 
@@ -157,7 +159,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (resp.success && resp.data) {
                 const d = resp.data;
                 document.getElementById('vramRecPrecision').textContent = d.precision.toUpperCase();
-                document.getElementById('vramRecBlockswap').textContent = d.enable_blockswap ? `开启 (${d.blocks_to_swap} 块)` : '关闭';
+                document.getElementById('vramRecBlockswap').textContent = d.enable_blockswap ? tr('system.vram_blocks_on').replace('{blocks}', d.blocks_to_swap) : tr('common.switch_off');
                 document.getElementById('vramRecEstimated').textContent = `${d.estimated_vram_gb} GB`;
                 document.getElementById('vramRecAvailable').textContent = `${d.available_vram_gb} GB`;
                 document.getElementById('vramRecTileSize').textContent = `${d.tile_size}px (overlap: ${d.vram_tile_overlap}px)`;
@@ -183,7 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('VRAM estimate failed:', err);
         } finally {
             btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-calculator"></i> 估算 & 推荐';
+            btn.innerHTML = '<i class="bi bi-calculator"></i> ' + tr('system.vram_estimate_btn');
         }
     });
 
@@ -196,7 +198,11 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshIcon.style.animation = 'spin 1s linear infinite';
     }
 
-    // 自动刷新（每 10 秒）
-    const _statusInterval = setInterval(loadStatus, 10000);
-    window.addEventListener('beforeunload', () => clearInterval(_statusInterval));
+    // 自动刷新（每 10 秒，后台不可见标签页跳过请求，离开时同时清理 pagehide/beforeunload）
+    const _statusInterval = setInterval(() => {
+        if (!document.hidden) loadStatus();
+    }, 10000);
+    const stopStatusTimer = () => clearInterval(_statusInterval);
+    window.addEventListener('beforeunload', stopStatusTimer);
+    window.addEventListener('pagehide', stopStatusTimer);
 });

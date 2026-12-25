@@ -27,6 +27,20 @@
      * @private
      */
     let _sseRetryTimer = null;
+    let _lastReconnectToastAt = 0;
+
+    // 卸载清理只注册一次（不随每次重连累积监听器）
+    if (typeof window !== 'undefined' && !window.__svGlobalSseUnloadBound) {
+        window.__svGlobalSseUnloadBound = true;
+        window.addEventListener('beforeunload', () => {
+            if (_sseRetryTimer) { clearTimeout(_sseRetryTimer); _sseRetryTimer = null; }
+            if (globalEventSource) {
+                try { globalEventSource.close(); } catch (e) { /* ignore */ }
+                globalEventSource = null;
+                window.__sseConnection = null;
+            }
+        });
+    }
     /**
      * @constant {number} SSE_MAX_RETRIES
      * @description SSE连接最大重试次数，超过后停止重连并通知用户
@@ -119,9 +133,9 @@
         if (window.__svDisableSSE === true) {
             return;
         }
-        // 关闭现有连接
+        // 关闭现有连接（仅本实例回调可清空全局引用）
         if (globalEventSource) {
-            globalEventSource.close();
+            try { globalEventSource.close(); } catch (e) { /* ignore */ }
             globalEventSource = null;
         }
         if (_sseRetryTimer) {
@@ -185,43 +199,46 @@
             }
         });
 
-        // 连接成功时重置重试计数
-        globalEventSource.onopen = () => {
-            if (_sseRetryCount > 0) {
-                console.debug('SSE reconnected after', _sseRetryCount, 'attempts');
-                toast(t('system.reconnected'), 'success', 2000);
-            }
-            _sseRetryCount = 0;
+        const es = globalEventSource;
+        let openedAt = 0;
+        let stableTimer = null;
+
+        // 只有连接稳定存活 ≥15s 才清零重试计数，避免 200 后立即断开导致 1s 无限重连风暴
+        es.onopen = () => {
+            if (globalEventSource !== es) return;
+            openedAt = Date.now();
             _updateSSEStatusUI('online');
+            if (stableTimer) clearTimeout(stableTimer);
+            stableTimer = setTimeout(() => {
+                if (globalEventSource !== es) return;
+                if (_sseRetryCount > 0) {
+                    const now = Date.now();
+                    if (now - _lastReconnectToastAt > 30000) {
+                        _lastReconnectToastAt = now;
+                        toast(t('system.reconnected'), 'success', 2000);
+                    }
+                }
+                _sseRetryCount = 0;
+            }, 15000);
+            if (openedAt) { /* keep reference */ }
         };
 
-        // 连接错误时使用指数退避策略重连
-        globalEventSource.onerror = () => {
-            globalEventSource.close();
+        // 连接错误时使用指数退避策略重连（身份守卫：旧实例 onerror 不得关闭新连接）
+        es.onerror = () => {
+            if (globalEventSource !== es) return;
+            if (stableTimer) { clearTimeout(stableTimer); stableTimer = null; }
+            try { es.close(); } catch (e) { /* ignore */ }
             globalEventSource = null;
             window.__sseConnection = null;
             _sseRetryCount++;
             _updateSSEStatusUI('reconnecting');
-            // 指数退避：1s, 2s, 4s, 8s... 最大30s
             const delay = Math.min(1000 * Math.pow(2, _sseRetryCount - 1), 30000);
-            console.debug('SSE connection error, retrying in', delay, 'ms (attempt', _sseRetryCount, ')');
+            if (_sseRetryTimer) clearTimeout(_sseRetryTimer);
             _sseRetryTimer = setTimeout(() => {
+                _sseRetryTimer = null;
                 initGlobalSSE();
             }, delay);
         };
-
-        // 页面卸载前关闭连接
-        window.addEventListener('beforeunload', () => {
-            if (_sseRetryTimer) {
-                clearTimeout(_sseRetryTimer);
-                _sseRetryTimer = null;
-            }
-            if (globalEventSource) {
-                globalEventSource.close();
-                globalEventSource = null;
-                window.__sseConnection = null;
-            }
-        });
     }
     Components.sse = { initGlobalSSE, updateStatusFromEvent };
 })();

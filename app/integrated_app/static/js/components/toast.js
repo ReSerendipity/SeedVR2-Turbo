@@ -86,6 +86,9 @@
     function toast(message, type = 'info', duration = 4000) {
         const container = document.getElementById('toastContainer');
         if (!container) return;
+        // 非字符串输入统一转为字符串，防止 message.length / substring 抛 TypeError
+        message = (message === null || message === undefined) ? '' : String(message);
+        const escHtml = (s) => Core.dom.escapeHtml(String(s));
 
         // 限制最大数量，超出时移除最早的通知
         if (container.children.length >= MAX_TOASTS) {
@@ -114,7 +117,7 @@
             if (briefEnd > 0 && briefEnd < 40) {
                 const brief = message.substring(0, briefEnd);
                 const detail = message.substring(briefEnd + 1).trim();
-                msgSpan.innerHTML = `<span class="sv-toast-brief">${escapeHtml(brief)}</span><details class="sv-toast-details"><summary>${escapeHtml('查看详情')}</summary><div class="sv-toast-detail-wrap"><span class="sv-toast-detail-text">${escapeHtml(detail)}</span><button type="button" class="sv-toast-copy" title="${escapeHtml(t('common.copy'))}"><i class="bi bi-clipboard"></i></button></div></details>`;
+                msgSpan.innerHTML = `<span class="sv-toast-brief">${escHtml(brief)}</span><details class="sv-toast-details"><summary>${escHtml(t('common.view_details'))}</summary><div class="sv-toast-detail-wrap"><span class="sv-toast-detail-text">${escHtml(detail)}</span><button type="button" class="sv-toast-copy" title="${escHtml(t('common.copy'))}"><i class="bi bi-clipboard"></i></button></div></details>`;
                 // 添加复制功能
                 const copyBtn = msgSpan.querySelector('.sv-toast-copy');
                 if (copyBtn) {
@@ -125,9 +128,9 @@
                             navigator.clipboard.writeText(detail).then(() => {
                                 copyBtn.innerHTML = '<i class="bi bi-check-lg"></i>';
                                 setTimeout(() => { copyBtn.innerHTML = '<i class="bi bi-clipboard"></i>'; }, 2000);
-                            });
+                            }).catch((err) => console.warn('clipboard write failed:', err));
                         } catch (err) {
-                            console.warn('复制失败:', err);
+                            console.warn('clipboard write failed:', err);
                         }
                     });
                 }
@@ -142,9 +145,9 @@
                             navigator.clipboard.writeText(message).then(() => {
                                 copyBtn.innerHTML = '<i class="bi bi-check-lg"></i>';
                                 setTimeout(() => { copyBtn.innerHTML = '<i class="bi bi-clipboard"></i>'; }, 2000);
-                            });
+                            }).catch((err) => console.warn('clipboard write failed:', err));
                         } catch (err) {
-                            console.warn('复制失败:', err);
+                            console.warn('clipboard write failed:', err);
                         }
                     });
                 }
@@ -186,11 +189,30 @@
 
         container.appendChild(el);
 
-        // 设置自动关闭定时器
-        setTimeout(() => {
+        // 自动关闭定时器：悬停/聚焦时暂停计时，移开后重新计时（避免阅读详情时点不到按钮）
+        let remaining = Math.max(1500, Number(duration) || 4000);
+        let startedAt = Date.now();
+        let autoTimer = null;
+        const dismiss = () => {
+            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+            if (!el.isConnected) return;
             el.classList.add('toast-out');
             setTimeout(() => el.remove(), 300);
-        }, duration);
+        };
+        const schedule = () => {
+            if (!el.isConnected) return;
+            startedAt = Date.now();
+            autoTimer = setTimeout(dismiss, remaining);
+        };
+        el.addEventListener('mouseenter', () => {
+            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; remaining = Math.max(1000, remaining - (Date.now() - startedAt)); }
+        });
+        el.addEventListener('mouseleave', schedule);
+        el.addEventListener('focusin', () => {
+            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+        });
+        el.addEventListener('focusout', schedule);
+        schedule();
     }
     Components.toast = { toast, resolveErrorAction };
 })();

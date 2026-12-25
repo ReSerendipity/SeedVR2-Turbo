@@ -273,7 +273,8 @@ async def get_history_thumbnail(
         thumb
     ):
         raise HTTPException(status_code=403, detail="不允许访问该路径")
-    return FileResponse(path=thumb, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    # private + no-cache 配合 FileResponse 自带 ETag：每次列表渲染轻量重验证即可获得最新缩略图
+    return FileResponse(path=thumb, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
 
 @router.get("/{record_id}/download")

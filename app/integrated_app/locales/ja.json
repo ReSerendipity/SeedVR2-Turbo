@@ -82,7 +82,13 @@
     "kbd_double_click": "ダブルクリック",
     "kbd_space": "スペース",
     "switch_font": "見出しフォント切替",
-    "copy": "コピー"
+    "copy": "コピー",
+    "view_details": "詳細を見る",
+    "font_group_modern": "モダン中国語",
+    "font_group_calligraphy": "中国書道",
+    "font_group_western": "欧文アート",
+    "switch_on": "オン",
+    "switch_off": "オフ"
   },
   "video": {
     "title": "動画修復",
@@ -432,7 +438,22 @@
     "gpu_help_msg": "① NVIDIA製独立GPUが搭載されているか確認します。② NVIDIA公式サイトから最新のGame Ready / Studioドライバーを導入してPCを再起動します。③ nvidia-smiでGPUが認識されることを確認後、本サービスを再起動するか「再検出」をクリックします。",
     "onboarding_skip": "ガイドをスキップ",
     "onboarding_next": "次へ",
-    "onboarding_restart": "ガイドを再開"
+    "onboarding_restart": "ガイドを再開",
+    "frames_progress": "{current} / {total} フレーム",
+    "eta_approx": "約 {eta}",
+    "completing_soon": "まもなく完了",
+    "elapsed_time": "所要時間 {time}",
+    "task_not_exist": "タスクが存在しません",
+    "defaults_saved": "デフォルト設定を保存しました",
+    "defaults_save_failed": "デフォルト設定の保存に失敗しました",
+    "defaults_reset_done": "保存済みのデフォルトにリセットしました",
+    "defaults_none_saved": "保存されたデフォルト設定はまだありません。先に「デフォルトとして保存」をクリックしてください",
+    "defaults_reset_failed": "デフォルトへのリセットに失敗しました",
+    "preset_saved": "プリセット「{name}」を保存しました",
+    "preset_applied": "プリセット「{name}」を適用しました",
+    "preset_deleted": "プリセット「{name}」を削除しました",
+    "switched_batch_dir": "バッチモードに切り替えました。フォルダを選択してください",
+    "file_size_label": "ファイルサイズ: {size}"
   },
   "history": {
     "title": "履歴",
@@ -565,7 +586,8 @@
     "vram_estimate_btn": "見積もる & 推奨",
     "vram_estimating": "計算中...",
     "notice": "システム通知",
-    "reconnected": "再接続しました"
+    "reconnected": "再接続しました",
+    "vram_blocks_on": "オン（{blocks} ブロック）"
   },
   "settings": {
     "title": "概要",
@@ -787,7 +809,8 @@
     "action_apply_recommend": "推奨設定を適用",
     "action_manage_allowlist": "許可フォルダを管理",
     "action_use_batch": "バッチモードに切り替え",
-    "action_open_downloads": "ダウンロード管理へ"
+    "action_open_downloads": "ダウンロード管理へ",
+    "timeout": "リクエストがタイムアウトしました"
   },
   "dir": {
     "empty": "空のディレクトリ",

@@ -23,6 +23,7 @@ API 端点：
 import logging
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -287,7 +288,10 @@ async def save_preferences(values: dict):
     if success:
         return {"success": True, "data": prefs.to_dict()}
     else:
-        return {"success": False, "error": {"message": "保存用户偏好失败"}}
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": {"code": "PREFS_SAVE_FAILED", "message": "保存用户偏好失败"}},
+        )
 
 
 @router.post("/preferences/reset")
@@ -437,6 +441,13 @@ async def patch_restore_preferences(req: RestorePrefsRequest):
                 "defaults": persistence.get_restore_defaults(),
             },
         }
-    except Exception as e:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         logger.exception("保存修复页偏好异常")
-        return {"success": False, "data": None, "error": {"message": f"保存失败: {e}"}}
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "data": None,
+                "error": {"code": "RESTORE_PREFS_SAVE_FAILED", "message": "保存修复页偏好失败"},
+            },
+        )

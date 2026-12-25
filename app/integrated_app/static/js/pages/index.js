@@ -19,8 +19,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 模型状态
         const modelStatus = health.model || {};
         if (modelStatus.model_loaded) {
-            const size = modelStatus.current_model_size || '--';
-            heroModelStatus.innerHTML = '<span class="sv-text-success">SeedVR2-' + size.toUpperCase() + '</span>';
+            const size = String(modelStatus.current_model_size || '--');
+            heroModelStatus.textContent = '';
+            const span = document.createElement('span');
+            span.className = 'sv-text-success';
+            span.textContent = 'SeedVR2-' + size.toUpperCase();
+            heroModelStatus.appendChild(span);
         } else {
             heroModelStatus.textContent = tr('system.not_loaded');
         }
@@ -28,7 +32,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.error('Failed to load hero status:', err);
         const heroDot = document.getElementById('heroStatusDot');
         if (heroDot) heroDot.className = 'sv-hero-status-dot error';
-        heroStatusText.textContent = 'Connection error';
+        heroStatusText.textContent = tr('system.connection_failed');
     }
 
     // ===== 最近任务（取最新 5 条历史记录） =====

@@ -82,7 +82,13 @@
     "kbd_double_click": "Double-clic",
     "kbd_space": "Espace",
     "switch_font": "Changer la police des titres",
-    "copy": "Copier"
+    "copy": "Copier",
+    "view_details": "Voir les détails",
+    "font_group_modern": "Chinois moderne",
+    "font_group_calligraphy": "Calligraphie chinoise",
+    "font_group_western": "Artistique latin",
+    "switch_on": "Activé",
+    "switch_off": "Désactivé"
   },
   "video": {
     "title": "Restauration Vidéo",
@@ -432,7 +438,22 @@
     "gpu_help_msg": "1) Vérifiez qu’un GPU NVIDIA dédié est installé. 2) Installez/mettez à jour le pilote Game Ready ou Studio depuis nvidia.com puis redémarrez le PC. 3) Quand nvidia-smi détecte le GPU, relancez le service ou cliquez sur Réessayer.",
     "onboarding_skip": "Passer le guide",
     "onboarding_next": "Étape suivante",
-    "onboarding_restart": "Relancer le guide"
+    "onboarding_restart": "Relancer le guide",
+    "frames_progress": "{current} / {total} images",
+    "eta_approx": "Environ {eta}",
+    "completing_soon": "Bientôt terminé",
+    "elapsed_time": "Durée {time}",
+    "task_not_exist": "Tâche introuvable",
+    "defaults_saved": "Paramètres par défaut enregistrés",
+    "defaults_save_failed": "Échec de l'enregistrement des paramètres par défaut",
+    "defaults_reset_done": "Réinitialisé aux derniers paramètres enregistrés",
+    "defaults_none_saved": "Aucun réglage par défaut enregistré. Cliquez d'abord sur « Enregistrer par défaut »",
+    "defaults_reset_failed": "Échec de la réinitialisation",
+    "preset_saved": "Préréglage « {name} » enregistré",
+    "preset_applied": "Préréglage « {name} » appliqué",
+    "preset_deleted": "Préréglage « {name} » supprimé",
+    "switched_batch_dir": "Passé en mode par lot ; veuillez sélectionner un dossier",
+    "file_size_label": "Taille du fichier : {size}"
   },
   "history": {
     "title": "Historique",
@@ -565,7 +586,8 @@
     "vram_estimate_btn": "Estimer & recommander",
     "vram_estimating": "Estimation en cours...",
     "notice": "Notification système",
-    "reconnected": "Reconnecté"
+    "reconnected": "Reconnecté",
+    "vram_blocks_on": "Activé ({blocks} blocs)"
   },
   "settings": {
     "title": "À propos",
@@ -787,7 +809,8 @@
     "action_apply_recommend": "Appliquer les réglages recommandés",
     "action_manage_allowlist": "Gérer les dossiers autorisés",
     "action_use_batch": "Passer en mode lot",
-    "action_open_downloads": "Aller aux téléchargements"
+    "action_open_downloads": "Aller aux téléchargements",
+    "timeout": "Délai de requête dépassé"
   },
   "dir": {
     "empty": "Répertoire vide",
