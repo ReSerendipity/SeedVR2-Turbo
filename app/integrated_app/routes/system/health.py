@@ -81,7 +81,7 @@ async def shutdown_server(request: Request) -> JSONResponse:
             os._exit(0)
 
     asyncio.create_task(_do_shutdown())
-    return JSONResponse({"status": "shutting_down"})
+    return JSONResponse({"success": True, "status": "shutting_down"})
 
 
 @router.get("/ping", response_model=PingResponse)

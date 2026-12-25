@@ -260,6 +260,8 @@ async def get_settings(config: dict = Depends(get_config)):
 
     return JSONResponse(
         {
+            # P3-c：业务 JSON 成功响应统一带 success=true（增量字段，不改既有字段）
+            "success": True,
             "model": config.get("model", {}),
             "gpu": config.get("gpu", {}),
             "i18n": config.get("i18n", {}),
@@ -331,6 +333,13 @@ def _validate_settings_update(settings: SettingsUpdateRequest, config: dict) -> 
                     status_code=400,
                     detail=f"allowed_base_dirs 不允许包含根目录（会使白名单失效）: {raw_dir}",
                 )
+
+
+def _model_route_success(result):
+    """模型路由成功响应（P3-c）：顶层保留 status 等既有字段，仅增量补 ``success: true``。"""
+    if isinstance(result, dict):
+        return JSONResponse({**result, "success": True})
+    return JSONResponse({"success": True, "data": result})
 
 
 def _model_route_error(code: str, action: str, exc: Exception):
@@ -436,7 +445,7 @@ async def update_settings(
     except Exception as e:
         logger.debug(f"用户偏好同步保存跳过: {e}")
 
-    return JSONResponse({"status": "ok", "message": "设置已更新"})
+    return JSONResponse({"success": True, "status": "ok", "message": "设置已更新"})
 
 
 @router.post("/model/load")
@@ -464,7 +473,7 @@ async def load_model(
     """
     try:
         result = await model_manager.load_model(model_size=req.size, device=req.device, precision=req.precision)
-        return JSONResponse(result)
+        return _model_route_success(result)
     except Exception as e:
         logger.error(f"模型加载失败: {e}")
         return _model_route_error("MODEL_LOAD_FAILED", "模型加载", e)
@@ -491,7 +500,7 @@ async def unload_model(model_manager: ModelManager = Depends(get_model_manager))
     """
     try:
         result = await model_manager.unload_model()
-        return JSONResponse(result)
+        return _model_route_success(result)
     except Exception as e:
         logger.error(f"模型卸载失败: {e}")
         return _model_route_error("MODEL_UNLOAD_FAILED", "模型卸载", e)
@@ -522,7 +531,7 @@ async def switch_model(
     """
     try:
         result = await model_manager.switch_model(model_size=req.size, device=req.device, precision=req.precision)
-        return JSONResponse(result)
+        return _model_route_success(result)
     except Exception as e:
         logger.error(f"模型切换失败: {e}")
         return _model_route_error("MODEL_SWITCH_FAILED", "模型切换", e)
@@ -544,7 +553,7 @@ async def model_status(model_manager: ModelManager = Depends(get_model_manager))
     Returns:
         JSONResponse 包含模型状态。
     """
-    return JSONResponse(model_manager.get_status())
+    return _model_route_success(model_manager.get_status())
 
 
 @router.post("/locale")
@@ -593,6 +602,7 @@ async def set_locale(
 
     return JSONResponse(
         {
+            "success": True,
             "status": "ok",
             "locale": locale,
             "message": f"语言已切换为 {i18n.get_locale_name(locale)}",
@@ -635,6 +645,7 @@ async def get_locales(i18n: I18n = Depends(get_i18n)):
         )
     return JSONResponse(
         {
+            "success": True,
             "current": i18n.current_locale,
             "locales": locales,
         }
@@ -696,7 +707,7 @@ async def browse_directory(
         for root in path_guard.allowed_dirs:
             if await asyncio.to_thread(os.path.isdir, root):
                 items.append({"name": str(root), "path": str(root), "type": "directory"})
-        return JSONResponse({"current_path": "", "parent_path": "", "items": items})
+        return JSONResponse({"success": True, "current_path": "", "parent_path": "", "items": items})
 
     path = validate_path(path, allowed_roots=_allowed_roots_of(path_guard))
 
@@ -748,6 +759,7 @@ async def browse_directory(
 
     return JSONResponse(
         {
+            "success": True,
             "current_path": path,
             "parent_path": parent,
             "items": items,
