@@ -38,52 +38,57 @@
      */
     async function clearHistoryWithOptions() {
         return new Promise((resolve) => {
+            const modalApi = (Components.modal) || {};
+            const esc = (s) => Core.dom.escapeHtml(String(s == null ? '' : s));
             const overlay = document.createElement('div');
             overlay.className = 'sv-modal-overlay';
             overlay.id = 'clearHistoryModal';
-            SvVisibility.show(overlay, 'flex');
             overlay.innerHTML = (
-                '<div class="sv-modal sv-modal-sm">' +
+                '<div class="sv-modal sv-modal-sm" role="dialog" aria-modal="true" aria-labelledby="clearHistoryTitle">' +
                 '<div class="sv-modal-header">' +
-                '<h3>' + t('history.clear') + '</h3>' +
-                '<button class="sv-btn sv-btn-icon sv-btn-outline" aria-label="Close" data-modal-close="clearHistoryModal">' +
+                '<h3 id="clearHistoryTitle">' + esc(t('history.clear')) + '</h3>' +
+                '<button type="button" class="sv-btn sv-btn-icon sv-btn-outline" aria-label="' + esc(t('common.close')) + '" data-clear-cancel>' +
                 '<i class="bi bi-x"></i></button>' +
                 '</div>' +
                 '<div class="sv-modal-body">' +
-                '<p class="sv-clear-history-text">' + t('history.clear_confirm') + '</p>' +
+                '<p class="sv-clear-history-text">' + esc(t('history.clear_confirm')) + '</p>' +
                 '<label class="sv-param-check">' +
                 '<input type="checkbox" id="cbIncludeCompleted" class="sv-clear-history-chk">' +
-                '<span class="sv-clear-history-label">' + t('history.clear_include_completed') + '</span>' +
+                '<span class="sv-clear-history-label">' + esc(t('history.clear_include_completed')) + '</span>' +
                 '</label>' +
                 '</div>' +
                 '<div class="sv-modal-footer">' +
-                '<button class="sv-btn sv-btn-secondary" data-modal-close="clearHistoryModal">' + t('common.cancel') + '</button>' +
-                '<button class="sv-btn sv-btn-danger" id="btnDoClearHistory">' + t('common.confirm') + '</button>' +
+                '<button type="button" class="sv-btn sv-btn-secondary" data-clear-cancel>' + esc(t('common.cancel')) + '</button>' +
+                '<button type="button" class="sv-btn sv-btn-danger" data-clear-ok>' + esc(t('common.confirm')) + '</button>' +
                 '</div>' +
                 '</div>'
             );
+            const card = overlay.firstElementChild;
+            const prevFocus = document.activeElement;
+            let settled = false;
+            const finish = (result) => {
+                if (settled) return;
+                settled = true;
+                if (modalApi.unregisterModalCloseHook) modalApi.unregisterModalCloseHook('clearHistoryModal');
+                if (modalApi.releaseFocus) modalApi.releaseFocus(card);
+                overlay.remove();
+                if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+                resolve(result);
+            };
+            const cancel = () => finish({ includeCompleted: false, cancelled: true });
+            // 全局 ESC / closeModal 走同一钩子，不会遗留 DOM 或悬挂 Promise
+            if (modalApi.registerModalCloseHook) modalApi.registerModalCloseHook('clearHistoryModal', cancel);
+
+            overlay.querySelectorAll('[data-clear-cancel]').forEach((b) => b.addEventListener('click', cancel));
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) cancel(); });
+            overlay.querySelector('[data-clear-ok]').addEventListener('click', () => {
+                const includeCompleted = overlay.querySelector('#cbIncludeCompleted').checked;
+                finish({ includeCompleted: includeCompleted, cancelled: false });
+            });
+
             document.body.appendChild(overlay);
             overlay.classList.add('show');
-
-            const close = () => {
-                overlay.classList.remove('show');
-                overlay.remove();
-                resolve({ includeCompleted: false, cancelled: true });
-            };
-
-            overlay.querySelectorAll('[data-modal-close="clearHistoryModal"]').forEach(function(b) {
-                b.addEventListener('click', close);
-            });
-            overlay.addEventListener('click', function(e) {
-                if (e.target === overlay) close();
-            });
-
-            document.getElementById('btnDoClearHistory').addEventListener('click', function() {
-                var includeCompleted = document.getElementById('cbIncludeCompleted').checked;
-                overlay.classList.remove('show');
-                overlay.remove();
-                resolve({ includeCompleted: includeCompleted, cancelled: false });
-            });
+            if (modalApi.trapFocus) modalApi.trapFocus(card);
         });
     }
     Components.historyActions = { deleteHistoryRecord, clearHistoryWithOptions };

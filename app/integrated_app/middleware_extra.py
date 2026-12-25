@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
+import hashlib
+from urllib.parse import parse_qs
 
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
@@ -26,8 +29,10 @@ class StaticGZipMiddleware:
         "image/svg+xml",
     )
     MAX_BYTES = 5 * 1024 * 1024
+    _CACHE_MAX_ITEMS = 64
 
     def __init__(self, app):
+        self._gzip_cache: dict[str, bytes] = {}
         self.app = app
 
     async def __call__(self, scope, receive, send):
@@ -66,11 +71,20 @@ class StaticGZipMiddleware:
             content_type = next((v.decode("latin-1") for k, v in headers if k == b"content-type"), "")
             body = b"".join(chunks)
             already_encoded = any(k == b"content-encoding" for k, _ in headers)
-            compressible = any(t in content_type for t in self.COMPRESSIBLE)
+            has_range = any(k == b"content-range" for k, _ in headers)
+            status_code = start_message.get("status", 200)
+            compressible = status_code == 200 and not has_range and any(t in content_type for t in self.COMPRESSIBLE)
 
             if compressible and not already_encoded and 0 < len(body) <= self.MAX_BYTES:
-                body = gzip.compress(body, compresslevel=6)
-                new_headers = [(k, v) for k, v in headers if k != b"content-length"]
+                cache_key = hashlib.sha256(body).hexdigest()
+                cached = self._gzip_cache.get(cache_key)
+                if cached is None:
+                    cached = await asyncio.to_thread(gzip.compress, body, 6)
+                    if len(self._gzip_cache) >= self._CACHE_MAX_ITEMS:
+                        self._gzip_cache.pop(next(iter(self._gzip_cache)))
+                    self._gzip_cache[cache_key] = cached
+                body = cached
+                new_headers = [(k, v) for k, v in headers if k.lower() != b"content-length" and k.lower() != b"vary"]
                 new_headers.append((b"content-encoding", b"gzip"))
                 new_headers.append((b"vary", b"Accept-Encoding"))
                 new_headers.append((b"content-length", str(len(body)).encode("latin-1")))
@@ -135,7 +149,7 @@ class VersionedStaticFiles(StaticFiles):
             query = scope.get("query_string", b"")
             if isinstance(query, bytes):
                 query = query.decode("latin-1")
-            versioned = "v=" in query
+            versioned = any(v.strip() for v in parse_qs(query).get("v", []))
 
         if args:
             file_path = str(args[0])
@@ -150,3 +164,27 @@ class VersionedStaticFiles(StaticFiles):
             elif file_path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp")):
                 response.headers["Cache-Control"] = "public, max-age=86400"
         return response
+
+
+class HtmlNoCacheMiddleware:
+    """对 text/html 页面响应设置 Cache-Control: no-cache（纯 ASGI 透传 body，不影响 SSE/文件流）。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrap(message):
+            if message["type"] == "http.response.start":
+                hdrs = message.get("headers", [])
+                ct = next((v.decode("latin-1").lower() for k, v in hdrs if k.lower() == b"content-type"), "")
+                if "text/html" in ct:
+                    cleaned = [(k, v) for k, v in hdrs if k.lower() not in (b"cache-control", b"pragma")]
+                    cleaned.append((b"cache-control", b"no-cache"))
+                    message = {**message, "headers": cleaned}
+            await send(message)
+
+        await self.app(scope, receive, send_wrap)

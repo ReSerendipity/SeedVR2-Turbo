@@ -60,7 +60,13 @@
             this.beforeSrc = ''; this.afterSrc = '';
             this.hudId = opts.hudId || 'compareHud';
             this.zoomLabelId = opts.zoomLabelId || 'compareZoomLabel';
+            this.loupeId = opts.loupeId || null;
             this.loupe = opts.loupeId ? document.getElementById(opts.loupeId) : null;
+            this._loupeDisposed = false;
+            this._loupeGen = 0;
+            this._loupeObjectUrls = null;
+            this._loupePreparedKey = '';
+            this._hasAligned = false;
             this.mgBefore = this.loupe ? this.loupe.querySelector('.mg-before') : null;
             this.mgAfter = this.loupe ? this.loupe.querySelector('.mg-after') : null;
 
@@ -288,13 +294,14 @@
             const w = this.container.offsetWidth, h = this.container.offsetHeight;
             const nx = imgX / w * this.natW, ny = imgY / h * this.natH;
             const dispScale = (this.mag / this.oneToOneMag) * 2;
-            // §8.13：预缩放源按缩放比换算背景尺寸与定位，保证放大镜取景一致
-            const ratio = this.loupeScaleRatio || 1;
+            // §8.13：前后两层各自独立缩放比例（一层预缩放失败回退原图时另一层取景仍准确）
+            const bRx = this.loupeBeforeRatioX || 1, bRy = this.loupeBeforeRatioY || 1;
+            const aRx = this.loupeAfterRatioX || 1, aRy = this.loupeAfterRatioY || 1;
             const bSrc = this.loupeBeforeSrc || this.beforeSrc;
             const aSrc = this.loupeAfterSrc || this.afterSrc;
-            if (this.mgBefore) setLoupeLayer(this.mgBefore, bSrc, this.natW * ratio, this.natH * ratio, dispScale, nx * ratio, ny * ratio, lensW, lensH);
+            if (this.mgBefore) setLoupeLayer(this.mgBefore, bSrc, this.natW * bRx, this.natH * bRy, dispScale, nx * bRx, ny * bRy, lensW, lensH);
             if (this.mgAfter) {
-                setLoupeLayer(this.mgAfter, aSrc, this.natW * ratio, this.natH * ratio, dispScale, nx * ratio, ny * ratio, lensW, lensH);
+                setLoupeLayer(this.mgAfter, aSrc, this.natW * aRx, this.natH * aRy, dispScale, nx * aRx, ny * aRy, lensW, lensH);
                 this.mgAfter.style.clipPath = this.mode === 'horizontal'
                     ? `inset(0 0 0 ${this.position * 100}%)`
                     : `inset(${this.position * 100}% 0 0 0)`;
@@ -329,11 +336,19 @@
             this.oneToOneMag = Math.max(1, natW / w);
             this.natW = natW; this.natH = natH;
             this.beforeSrc = beforeSrc; this.afterSrc = afterSrc;
-            this._fit();
-            requestAnimationFrame(() => { this._updateSliderUI(this.position); this._applyTransform(); });
-            // §8.13：大图放大镜图层用 createImageBitmap 预缩放，避免 background-image 反复全分辨率解码
-            if (opts.loupeId && decodeScaledUrl && Math.max(natW, natH) > 4096) {
-                this._prepareLoupeSources(natW, natH);
+            // 首次对齐进入 fit；后续 resize 对齐保留用户当前缩放和平移
+            if (!this._hasAligned) {
+                this._fit();
+                this._hasAligned = true;
+            } else {
+                this._applyTransform();
+            }
+            requestAnimationFrame(() => { if (!this._loupeDisposed) { this._updateSliderUI(this.position); this._applyTransform(); } });
+            // 大图放大镜预缩放仅在源 URL 变化时执行一次（resize 不重复生成）
+            const key = String(beforeSrc) + '\n' + String(afterSrc);
+            if (this.loupeId && decodeScaledUrl && Math.max(natW, natH) > 4096 && key !== this._loupePreparedKey) {
+                this._loupePreparedKey = key;
+                this._prepareLoupeSources(natW, natH, beforeSrc, afterSrc);
             }
         }
 
@@ -357,22 +372,37 @@
             };
         }
 
-        /** §8.13：为放大镜准备预缩放源；生成失败回退原图，URL.revoke 由 destroy 负责。 */
-        async _prepareLoupeSources(natW, natH) {
-            const b = await decodeScaledUrl(this.beforeSrc, natW, natH);
-            const a = await decodeScaledUrl(this.afterSrc, natW, natH);
-            if (this.signal && this.signal.aborted) {
-                if (b.scaled) URL.revokeObjectURL(b.url);
-                if (a.scaled && a.url !== b.url) URL.revokeObjectURL(a.url);
+        /** §8.13：为放大镜并行准备无损预缩放源；代数令牌防乱序与销毁后写入，替换前先清理旧 URL。 */
+        async _prepareLoupeSources(natW, natH, beforeSrc, afterSrc) {
+            const gen = ++this._loupeGen;
+            const revokeList = (urls) => {
+                Array.from(new Set(urls || [])).forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} });
+            };
+            const [b, a] = await Promise.all([
+                decodeScaledUrl(beforeSrc, natW, natH),
+                decodeScaledUrl(afterSrc, natW, natH),
+            ]);
+            const newUrls = [b, a].filter((x) => x.scaled).map((x) => x.url);
+            if (this._loupeDisposed || gen !== this._loupeGen) {
+                revokeList(newUrls);
                 return;
             }
+            const oldUrls = this._loupeObjectUrls || [];
             this.loupeBeforeSrc = b.url;
             this.loupeAfterSrc = a.url;
-            this.loupeScaleRatio = b.scaled ? b.width / natW : 1;
-            this._loupeObjectUrls = [b, a].filter((x) => x.scaled).map((x) => x.url);
+            this.loupeBeforeRatioX = b.scaled ? b.width / natW : 1;
+            this.loupeBeforeRatioY = b.scaled ? b.height / natH : 1;
+            this.loupeAfterRatioX = a.scaled ? a.width / natW : 1;
+            this.loupeAfterRatioY = a.scaled ? a.height / natH : 1;
+            this._loupeObjectUrls = newUrls;
+            // 仅释放不再被新图层引用的旧 blob URL
+            revokeList(oldUrls.filter((u) => !newUrls.includes(u)));
         }
 
         destroy() {
+            this._loupeDisposed = true;
+            this._loupeGen += 1;
+            this._loupePreparedKey = '';
             if (this._listeners) { this._listeners.abort(); this._listeners = null; this.signal = null; }
             if (this.dragAbort) { this.dragAbort.abort(); this.dragAbort = null; }
             if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }

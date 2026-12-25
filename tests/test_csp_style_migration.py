@@ -485,6 +485,11 @@ _UPDATE_BLOCK_END = "/* ===== 图片预览缩略图 ===== */"
 
 
 def _startup_style() -> str:
+    # 启动页样式已外置到 splash.css 以满足严格 CSP（script-src/style-src 'self'），
+    # 旧的 index.html 内联 <style> 分支保留以兼容未迁移环境。
+    css_file = _STARTUP.parent / "splash.css"
+    if css_file.is_file():
+        return css_file.read_text(encoding="utf-8")
     html = _STARTUP.read_text(encoding="utf-8")
     return html.split("<style>", 1)[1].split("</style>", 1)[0]
 

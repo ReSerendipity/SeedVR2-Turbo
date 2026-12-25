@@ -82,7 +82,13 @@
     "kbd_double_click": "雙擊",
     "kbd_space": "空白鍵",
     "switch_font": "切換標題字型",
-    "copy": "複製"
+    "copy": "複製",
+    "view_details": "查看詳情",
+    "font_group_modern": "中文現代",
+    "font_group_calligraphy": "中文書法",
+    "font_group_western": "西文藝術",
+    "switch_on": "開啟",
+    "switch_off": "關閉"
   },
   "video": {
     "title": "影片修復",
@@ -432,7 +438,22 @@
     "gpu_help_msg": "① 確認機器配備 NVIDIA 獨立顯卡；② 前往 NVIDIA 官網安裝／更新 Game Ready 或 Studio 驅動並重啟電腦；③ 終端執行 nvidia-smi 能辨識顯卡後，重啟本服務或點擊「重新偵測」。",
     "onboarding_skip": "跳過引導",
     "onboarding_next": "下一步",
-    "onboarding_restart": "重開上手引導"
+    "onboarding_restart": "重開上手引導",
+    "frames_progress": "{current} / {total} 幀",
+    "eta_approx": "約 {eta}",
+    "completing_soon": "即將完成",
+    "elapsed_time": "耗時 {time}",
+    "task_not_exist": "任務不存在",
+    "defaults_saved": "已儲存為預設設定",
+    "defaults_save_failed": "儲存預設設定失敗",
+    "defaults_reset_done": "已重設為上次儲存的預設值",
+    "defaults_none_saved": "尚未儲存過預設設定，請先點擊「保存為預設設定」",
+    "defaults_reset_failed": "重設預設值失敗",
+    "preset_saved": "已儲存方案「{name}」",
+    "preset_applied": "已套用方案「{name}」",
+    "preset_deleted": "已刪除方案「{name}」",
+    "switched_batch_dir": "已切換到批量模式，請選擇資料夾路徑",
+    "file_size_label": "檔案大小：{size}"
   },
   "history": {
     "title": "歷史記錄",
@@ -565,7 +586,8 @@
     "vram_estimate_btn": "估算 & 推薦",
     "vram_estimating": "估算中...",
     "notice": "系統通知",
-    "reconnected": "已重新連線"
+    "reconnected": "已重新連線",
+    "vram_blocks_on": "開啟 ({blocks} 塊)"
   },
   "settings": {
     "title": "關於",
@@ -787,7 +809,8 @@
     "action_apply_recommend": "套用推薦參數",
     "action_manage_allowlist": "管理允許目錄",
     "action_use_batch": "改用批次模式",
-    "action_open_downloads": "前往下載管理"
+    "action_open_downloads": "前往下載管理",
+    "timeout": "請求逾時"
   },
   "dir": {
     "empty": "空目錄",

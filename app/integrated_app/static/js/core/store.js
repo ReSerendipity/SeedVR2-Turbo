@@ -65,14 +65,21 @@
      * @description 加载修复页最后一次保存的表单值 + 解锁状态快照
      * @returns {Promise<{values: Object, unlock_state: Object}|null>}
      */
+    function _toRestoreSnapshot(d) {
+        d = d || {};
+        return {
+            values: d.values || {},
+            unlock_state: d.unlock_state || {},
+            presets: Array.isArray(d.presets) ? d.presets : [],
+            defaults: d.defaults || {},
+        };
+    }
+
     async function loadRestorePrefs() {
         try {
             const data = await api.get('/api/ui/restore-preferences');
             if (data.success && data.data) {
-                return {
-                    values: data.data.values || {},
-                    unlock_state: data.data.unlock_state || {},
-                };
+                return _toRestoreSnapshot(data.data);
             }
         } catch (e) {
             console.debug('Load restore preferences failed:', e);
@@ -92,10 +99,7 @@
         try {
             const data = await api.post('/api/ui/restore-preferences', payload || {});
             if (data.success && data.data) {
-                return {
-                    values: data.data.values || {},
-                    unlock_state: data.data.unlock_state || {},
-                };
+                return _toRestoreSnapshot(data.data);
             }
         } catch (e) {
             console.error('Save restore preferences failed:', e);

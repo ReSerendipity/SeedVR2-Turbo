@@ -12,11 +12,16 @@
      * @description 初始化主题切换功能，从LocalStorage读取保存的主题，默认奶油浅色主题（2026-11-17 品牌浅色化）
      * @returns {void}
      */
+    function _safeStorageGet(key) {
+        try { return window.localStorage ? localStorage.getItem(key) : null; } catch (e) { return null; }
+    }
+    function _safeStorageSet(key, val) {
+        try { if (window.localStorage) localStorage.setItem(key, val); } catch (e) { /* 存储受限时仅本次会话生效 */ }
+    }
+
     function initTheme() {
-        // 与base.html内联脚本保持一致：默认奶油浅色主题（品牌绿），仅当用户明确选择过才使用保存的主题
-        // 不使用prefers-color-scheme自动切换，避免与用户手动选择冲突
-        const saved = localStorage.getItem('sv-theme-brand');
-        const theme = saved || 'light';
+        const saved = _safeStorageGet('sv-theme-brand');
+        const theme = (saved === 'dark' || saved === 'light') ? saved : 'light';
         applyTheme(theme);
 
         const btn = document.getElementById('btnThemeToggle');
@@ -25,7 +30,7 @@
                 const current = document.documentElement.getAttribute('data-theme') || 'light';
                 const next = current === 'dark' ? 'light' : 'dark';
                 applyTheme(next);
-                localStorage.setItem('sv-theme-brand', next);
+                _safeStorageSet('sv-theme-brand', next);
             });
         }
     }

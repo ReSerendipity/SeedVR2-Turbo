@@ -14,6 +14,8 @@
      * @returns {void}
      */
     function initShrinkToggle() {
+        // shrink_enabled/shrink_algorithm/shrink_scale 在当前参数面板模板中已不存在；
+        // 保留导出空实现以兼容 app.js 调用与未来旧参数页注入场景（动态出现时再绑定）。
         const shrinkEnabled = document.getElementById('shrink_enabled');
         const shrinkAlgorithm = document.getElementById('shrink_algorithm');
         const shrinkScale = document.getElementById('shrink_scale');
@@ -64,13 +66,17 @@
                 const group = input.closest('.sv-form-group');
 
                 if (input.value === '') {
-                    input.classList.remove('is-invalid');
-                    if (group) group.classList.remove('has-error');
+                    const invalidEmpty = input.required || input.min !== '';
+                    input.classList.toggle('is-invalid', invalidEmpty);
+                    if (group) group.classList.toggle('has-error', invalidEmpty);
+                    errorEl.textContent = invalidEmpty ? t('form.min_value', { min: input.min || min }) : '';
                     return;
                 }
 
                 let errorMsg = '';
-                if (!isNaN(min) && val < min) {
+                if (isNaN(val)) {
+                    errorMsg = t('form.min_value', { min: isNaN(min) ? 0 : min });
+                } else if (!isNaN(min) && val < min) {
                     errorMsg = t('form.min_value', {min});
                 }
                 if (!isNaN(max) && val > max) {
@@ -84,6 +90,7 @@
                 } else {
                     input.classList.remove('is-invalid');
                     if (group) group.classList.remove('has-error');
+                    errorEl.textContent = '';
                 }
             });
         });

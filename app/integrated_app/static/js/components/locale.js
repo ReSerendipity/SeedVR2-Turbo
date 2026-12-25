@@ -23,7 +23,15 @@
      * @param {string} localeCode - 语言代码（zh/zh-TW/en/ja/fr）
      * @returns {Promise<void>}
      */
+    let _switchingLocale = false;
     async function switchLocale(localeCode) {
+        if (_switchingLocale) return;
+        // 正在上传/推理时禁止整页 reload，防止中断上传 XHR 或丢失进度跟踪
+        if (window.SeedVR2 && typeof window.SeedVR2.isRestoreTaskActive === 'function' && window.SeedVR2.isRestoreTaskActive()) {
+            toast(t('restore.task_running'), 'warning', 5000);
+            return;
+        }
+        _switchingLocale = true;
         try {
             const data = await api.post('/api/system/locale', { locale: localeCode });
             toast(data.message || t('locale.switched'), 'success');
@@ -39,6 +47,7 @@
             requestAnimationFrame(() => { overlay.style.opacity = '1'; });
             setTimeout(() => window.location.reload(), 300);
         } catch (err) {
+            _switchingLocale = false;
             toast((t('locale.switch_failed') + ': ' + err.message), 'error');
         }
     }

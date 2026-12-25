@@ -179,5 +179,5 @@
 
 {% block scripts %}
 {# E3：页面脚本外置为可缓存静态 JS（defer 在 visibility/core/components/app.js 之后、DOMContentLoaded 之前执行） #}
-<script defer nonce="{{ csp_nonce | default('') }}" src="/static/js/pages/history.js?v=1.0.0"></script>
+<script defer nonce="{{ csp_nonce | default('') }}" src="/static/js/pages/history.js?v={{ asset_v | default('1') }}"></script>
 {% endblock %}

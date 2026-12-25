@@ -59,6 +59,7 @@ from app.integrated_app.middleware.request_id import RequestIDLogFilter, Request
 from app.integrated_app.middleware.security_headers import SecurityHeadersMiddleware  # noqa: E402
 from app.integrated_app.middleware.tracing import TraceLogFilter, TracingMiddleware  # noqa: E402
 from app.integrated_app.middleware_extra import (  # noqa: E402
+    HtmlNoCacheMiddleware,
     StaticGZipMiddleware,
     V1AliasMiddleware,
     VersionedStaticFiles,
@@ -83,6 +84,28 @@ from app.integrated_app.utils.response import respond_error, respond_success  # 
 from app.integrated_app.version import get_app_version  # noqa: E402
 
 logger = logging.getLogger(__name__)
+
+
+def _compute_asset_version(static_dir: str) -> str:
+    """计算自研 JS/CSS 文件内容哈希指纹（启动时一次）。"""
+    import hashlib
+    from pathlib import Path
+
+    h = hashlib.sha256()
+    root = Path(static_dir)
+    files = sorted(
+        list((root / "js").rglob("*.js")) + list((root / "css").glob("*.css")),
+        key=lambda p: str(p),
+    )
+    for fp in files:
+        if "vendor" in fp.parts or fp.name == "style.css":
+            continue
+        try:
+            h.update(str(fp.relative_to(root)).replace("\\", "/").encode("utf-8"))
+            h.update(fp.read_bytes())
+        except OSError:
+            continue
+    return h.hexdigest()[:12]
 
 
 def create_app(config: dict | None = None) -> FastAPI:
@@ -240,6 +263,7 @@ def create_app(config: dict | None = None) -> FastAPI:
             loader=jinja2.FileSystemLoader(templates_dir),
             autoescape=jinja2.select_autoescape(["html", "xml"]),
         )
+        env.globals["asset_v"] = _compute_asset_version(static_dir)
         app.state.jinja_env = env
     else:
         logger.warning(f"模板目录不存在: {templates_dir}")
@@ -414,6 +438,7 @@ def create_app(config: dict | None = None) -> FastAPI:
     # 必须注册在 SecurityHeadersMiddleware 之前（LIFO 下更靠内），
     # 以保持「安全响应头中间件最后注册 = 最外层」的既有不变量。
     app.add_middleware(StaticGZipMiddleware)
+    app.add_middleware(HtmlNoCacheMiddleware)
 
     # 安全响应头中间件（M-02）：最外层，确保全部响应（含 401/403/429）携带 CSP 等安全头。
     # 必须最后注册（Starlette add_middleware 为 LIFO，最后添加 = 最先执行 / 响应最后装配）。

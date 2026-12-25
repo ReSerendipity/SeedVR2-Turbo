@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.integrated_app.dependencies import get_history_db, get_task_queue
 from app.integrated_app.history_db import HistoryDB
@@ -36,6 +36,7 @@ _TERMINAL = {"completed", "failed", "cancelled"}
 async def get_task_center(
     history_db: HistoryDB = Depends(get_history_db),
     task_queue: TaskQueue = Depends(get_task_queue),
+    summary: bool = Query(False, description="轻量角标模式：跳过 recent 历史 DB 聚合查询"),
 ):
     """返回跨页任务中心快照（当前任务 + 队列 + 最近完成）。"""
     snap = task_state_store.snapshot()
@@ -59,21 +60,22 @@ async def get_task_center(
     active.sort(key=lambda t: str(t["task_id"]))
 
     recent = []
-    try:
-        records, _ = await history_db.get_records(limit=10, status="completed", order_dir="DESC")
-        for rec in records or []:
-            recent.append(
-                {
-                    "record_id": rec.id,
-                    "task_type": rec.task_type,
-                    "status": rec.status,
-                    "output_file": rec.output_file,
-                    "created_at": rec.created_at,
-                    "processing_time": rec.processing_time,
-                }
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.debug("任务中心读取最近完成记录失败: %s", e)
+    if not summary:
+        try:
+            records, _ = await history_db.get_records(limit=10, status="completed", order_dir="DESC")
+            for rec in records or []:
+                recent.append(
+                    {
+                        "record_id": rec.id,
+                        "task_type": rec.task_type,
+                        "status": rec.status,
+                        "output_file": rec.output_file,
+                        "created_at": rec.created_at,
+                        "processing_time": rec.processing_time,
+                    }
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("任务中心读取最近完成记录失败: %s", e)
 
     queue_size = 0
     try:

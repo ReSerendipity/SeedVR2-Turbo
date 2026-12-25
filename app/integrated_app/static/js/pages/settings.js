@@ -7,10 +7,12 @@ document.addEventListener('DOMContentLoaded', function () {
             SeedVR2.switchLocale(localeSel.value);
         });
     }
-    // 主题（与全局主题按钮共用 localStorage('sv-theme')）
+    // 主题（与全局主题按钮共用 localStorage('sv-theme-brand')）
     var themeSel = document.getElementById('settingsTheme');
     if (themeSel) {
-        themeSel.value = localStorage.getItem('sv-theme-brand') || 'light';
+        var savedTheme = 'light';
+        try { savedTheme = localStorage.getItem('sv-theme-brand') || 'light'; } catch (e) {}
+        themeSel.value = (savedTheme === 'dark' || savedTheme === 'light') ? savedTheme : 'light';
         themeSel.addEventListener('change', function () {
             SeedVR2.applyTheme(themeSel.value);
             // 主题选择必须落盘（此前由 app.js 的重复绑定负责，去重后在此单点持久化）
@@ -32,21 +34,30 @@ document.addEventListener('DOMContentLoaded', function () {
         var soundEl = document.getElementById('desktopNotificationSound');
         var autoEl = document.getElementById('desktopAutoCheckUpdate');
 
+        var touchedEls = new WeakSet();
         if (typeof shell.getAppConfig === 'function') {
             shell.getAppConfig().then(function (cfg) {
                 cfg = cfg || {};
-                if (cttEl) cttEl.checked = !!cfg.close_to_tray;
-                if (soundEl) soundEl.checked = !!cfg.notification_sound;
-                if (autoEl) autoEl.checked = !!cfg.auto_check_update;
-            }).catch(function () { /* 读取失败保持默认勾选状态，改任一项会重新落盘 */ });
+                // 用户已先行操作过的开关不被迟到的初始读取覆盖
+                if (cttEl && !touchedEls.has(cttEl)) cttEl.checked = !!cfg.close_to_tray;
+                if (soundEl && !touchedEls.has(soundEl)) soundEl.checked = !!cfg.notification_sound;
+                if (autoEl && !touchedEls.has(autoEl)) autoEl.checked = !!cfg.auto_check_update;
+            }).catch(function () { /* 读取失败保持默认勾选状态 */ });
         }
 
         var bindToggle = function (el, call) {
             if (!el) return;
             el.addEventListener('change', function () {
+                touchedEls.add(el);
+                var prev = !el.checked;
+                el.disabled = true;
                 Promise.resolve(call(el.checked))
                     .then(function () { notify(savedText, 'success'); })
-                    .catch(function (err) { notify(failedText + ': ' + (err && err.message ? err.message : err), 'error'); });
+                    .catch(function (err) {
+                        el.checked = prev; // 保存失败回滚 UI 勾选，保持与 Rust 配置一致
+                        notify(failedText + ': ' + (err && err.message ? err.message : err), 'error');
+                    })
+                    .finally(function () { el.disabled = false; });
             });
         };
         bindToggle(cttEl, function (on) { return shell.setCloseToTray(on); });
@@ -64,10 +75,15 @@ document.addEventListener('DOMContentLoaded', function () {
         var btnCheck = document.getElementById('btnDesktopCheckUpdate');
         if (btnCheck) {
             btnCheck.addEventListener('click', function () {
+                if (btnCheck.disabled) return;
+                btnCheck.disabled = true;
                 notify(SeedVR2.t('settings.desktop_checking'), 'info');
-                // 结果由桥接事件驱动（update-available/update-not-available/update-check-failed 各自弹窗）
+                // 桥接触发检查并负责弹「新版本/已最新/失败详情」对话框；若拒绝且未弹窗时在此兜底提示
                 Promise.resolve(shell.triggerCheckUpdate()).catch(function (err) {
-                    notify(failedText + ': ' + (err && err.message ? err.message : err), 'error');
+                    var msg = (err && err.message ? err.message : String(err || ''));
+                    if (!msg) notify(SeedVR2.t('desktop.update_check_failed'), 'error');
+                }).finally(function () {
+                    btnCheck.disabled = false;
                 });
             });
         }

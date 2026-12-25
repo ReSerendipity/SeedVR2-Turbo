@@ -166,7 +166,8 @@
             if (!ctx) { bitmap.close(); return { url: src, width: natW, height: natH, scaled: false }; }
             ctx.drawImage(bitmap, 0, 0, width, height);
             bitmap.close();
-            const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+            // 修复前后对比必须保真且保留 alpha：用无损 PNG，避免 JPEG 压缩伪影和黑底误导细节判断
+            const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
             if (!outBlob) return { url: src, width: natW, height: natH, scaled: false };
             return { url: URL.createObjectURL(outBlob), width, height, scaled: true };
         } catch (e) {

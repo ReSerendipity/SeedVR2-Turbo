@@ -29,10 +29,11 @@
             const version = `${s.product.license_version}/${s.product.eula_version}`;
             let accepted = null;
             try { accepted = localStorage.getItem(LICENSE_CACHE_KEY); } catch (e) { /* 读缓存失败按未接受处理 */ }
+            const serverNeeds = typeof s.needs_acceptance === 'boolean' ? s.needs_acceptance : null;
             return {
                 version,
                 accepted,
-                needShow: accepted !== version,
+                needShow: serverNeeds !== null ? serverNeeds : (accepted !== version),
                 needsAcceptance: !!s.needs_acceptance,
             };
         } catch (e) {

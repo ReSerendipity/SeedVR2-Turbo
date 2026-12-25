@@ -8,6 +8,14 @@
     const { t } = Core.i18n;
     const { escapeHtml } = Core.dom;
 
+    // 自定义关闭钩子：由模块托管的弹窗（如分步引导、带复选框的清除弹窗）
+    // 经 closeModal / 全局 ESC 关闭时也必须执行完整清理并结算 Promise。
+    const _closeHooks = new Map();
+    function registerModalCloseHook(id, fn) {
+        if (id && typeof fn === 'function') _closeHooks.set(id, fn);
+    }
+    function unregisterModalCloseHook(id) { _closeHooks.delete(id); }
+
     // ===== 确认模态框 =====
     /**
      * @function confirm
@@ -25,6 +33,7 @@
 
         if (!modal || !titleEl || !msgEl || !actionBtn) return;
 
+        modal._previousFocus = document.activeElement;
         titleEl.textContent = title;
         msgEl.textContent = message;
 
@@ -40,7 +49,9 @@
             if (typeof onConfirm === 'function') onConfirm();
         }, { signal: controller.signal });
 
+        modal.classList.remove('hiding');
         modal.classList.add('show');
+        trapFocus(modal);
     }
 
     /**
@@ -97,6 +108,7 @@
             const cancelValue = isPrompt ? null : false;
             const finish = (value) => {
                 controller.abort();
+                unregisterModalCloseHook(overlay.id);
                 releaseFocus(modal);
                 overlay.classList.remove('show');
                 setTimeout(() => overlay.remove(), 200);
@@ -118,9 +130,8 @@
                     if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
                 }, { signal: sig });
             }
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape') { e.preventDefault(); finish(cancelValue); }
-            }, { signal: sig });
+            overlay.id = overlay.id || ('svDynamicDialog' + Date.now() + '_' + Math.floor(Math.random() * 10000));
+            registerModalCloseHook(overlay.id, () => finish(cancelValue));
 
             overlay._previousFocus = document.activeElement;
             document.body.appendChild(overlay);
@@ -229,6 +240,8 @@
         const modal = document.getElementById(id);
         if (modal) {
             modal._previousFocus = document.activeElement;
+            if (modal.classList.contains('sv-hidden')) SvVisibility.show(modal);
+            modal.classList.remove('hiding');
             modal.classList.add('show');
             trapFocus(modal);
         }
@@ -240,20 +253,41 @@
      * @param {string} id - 模态框元素ID
      * @returns {void}
      */
-    function closeModal(id) {
+    function closeModal(id, force) {
         const modal = document.getElementById(id);
-        if (modal) {
-            releaseFocus(modal);
-            modal.classList.add('hiding');
-            modal.classList.remove('show');
-            setTimeout(() => {
-                modal.classList.remove('hiding');
-            }, 250);
-            if (modal._previousFocus) {
-                modal._previousFocus.focus();
-                modal._previousFocus = null;
-            }
+        if (!modal) return false;
+        if (!force && modal.dataset.dismissible === 'false') return false;
+        if (!force && _closeHooks.has(id)) {
+            _closeHooks.get(id)();
+            return true;
         }
+        releaseFocus(modal);
+        modal.classList.add('hiding');
+        modal.classList.remove('show');
+        setTimeout(() => {
+            modal.classList.remove('hiding');
+        }, 250);
+        if (modal._previousFocus && typeof modal._previousFocus.focus === 'function') {
+            modal._previousFocus.focus();
+            modal._previousFocus = null;
+        }
+        return true;
     }
-    Components.modal = { confirm, confirmAsync, promptAsync, openModal, closeModal, trapFocus, releaseFocus };
+
+    // 只关闭视觉最顶层弹窗；若最顶层为不可关闭弹窗（如首启协议门禁），ESC 不穿透到底层弹窗。
+    function closeTopModal() {
+        const open = Array.prototype.slice.call(document.querySelectorAll('.sv-modal-overlay.show'));
+        if (!open.length) return false;
+        open.sort((a, b) => {
+            const za = parseInt(getComputedStyle(a).zIndex, 10) || 0;
+            const zb = parseInt(getComputedStyle(b).zIndex, 10) || 0;
+            return za !== zb ? za - zb : 0;
+        });
+        const top = open[open.length - 1];
+        return closeModal(top.id);
+    }
+    Components.modal = {
+        confirm, confirmAsync, promptAsync, openModal, closeModal, closeTopModal,
+        trapFocus, releaseFocus, registerModalCloseHook, unregisterModalCloseHook,
+    };
 })();

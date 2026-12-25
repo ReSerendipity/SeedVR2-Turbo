@@ -705,14 +705,12 @@ input[type="number"].sv-form-control::-webkit-outer-spin-button {
     display: flex;
     align-items: center;
     justify-content: center;
+    text-align: center;
 }
 
 .sv-compare-wrapper .sv-compare-container {
     max-width: 100%;
     max-height: calc(100vh - 260px);
-}
-.sv-compare-wrapper {
-    text-align: center;
 }
 
 /* 参数面板折叠按钮 */

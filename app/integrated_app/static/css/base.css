@@ -80,14 +80,6 @@ input[type="number"], .sv-stat-value, .sv-history-time,
     font-style: normal !important;
 }
 
-/* 仅品牌Logo的英文S保留斜体（纯英文小元素） */
-.sv-navbar-brand .brand-icon {
-    font-style: italic !important;
-}
-.sv-navbar-brand .brand-text {
-    font-style: italic;
-}
-
 /* Warm Print 纸张颗粒纹理覆盖层 - 使用contain限制重绘范围 */
 body::after {
     content: '';
@@ -211,7 +203,7 @@ a {
     align-items: center;
     justify-content: center;
     font-family: var(--sv-font-display);
-    font-style: italic;
+    font-style: italic !important; /* 仅品牌 Logo 的英文 S 保留斜体（合并自旧重复规则） */
     font-size: 1rem;
     font-weight: 400;
     color: var(--sv-btn-primary-text);
@@ -236,6 +228,8 @@ a {
     width: 24px;
     height: 24px;
     border-radius: 6px;
+    letter-spacing: -0.5px;
+    box-shadow: 0 1px 3px var(--sv-primary-glow);
     flex-shrink: 0;
 }
 
@@ -243,12 +237,6 @@ a {
     width: 100%;
     height: 100%;
     border-radius: 6px;
-}
-
-.sv-brand-icon {
-    letter-spacing: -0.5px;
-    box-shadow: 0 1px 3px var(--sv-primary-glow);
-    flex-shrink: 0;
 }
 
 .sv-navbar-brand .brand-text {

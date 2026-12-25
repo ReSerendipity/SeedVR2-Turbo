@@ -9,34 +9,24 @@
     const { api } = Core;
     const { toast } = Components.toast;
 
-    // ===== 目录浏览器 =====
-    /**
-     * @var {Function|null} _dirBrowserCallback
-     * @description 目录浏览器选择完成后的回调函数
-     * @private
-     */
     let _dirBrowserCallback = null;
+    let _dirSeq = 0;
+    let _dirAbort = null;
 
-    /**
-     * @function openDirBrowser
-     * @description 打开目录浏览器模态框，支持目录导航、选择、打开资源管理器
-     * @param {string} currentPath - 初始显示的目录路径
-     * @param {Function} callback - 选择目录后的回调函数，参数为选中的目录路径
-     * @returns {void}
-     */
     function openDirBrowser(currentPath, callback) {
         _dirBrowserCallback = callback;
         const pathInput = document.getElementById('dirBrowserPathInput');
+        const listEl = document.getElementById('dirBrowserList');
+        if (!pathInput || !listEl) return;
         pathInput.value = currentPath || '';
         Components.modal.openModal('dirBrowserModal');
         loadDirListing(currentPath || '');
 
-        // Go按钮：跳转到指定路径
-        document.getElementById('dirBrowserGoBtn').onclick = () => {
-            loadDirListing(pathInput.value.trim());
-        };
-        // 打开资源管理器按钮
-        document.getElementById('dirBrowserOpenExplorerBtn').onclick = async () => {
+        const goBtn = document.getElementById('dirBrowserGoBtn');
+        const explorerBtn = document.getElementById('dirBrowserOpenExplorerBtn');
+        const selectBtn = document.getElementById('dirBrowserSelectBtn');
+        if (goBtn) goBtn.onclick = () => loadDirListing(pathInput.value.trim());
+        if (explorerBtn) explorerBtn.onclick = async () => {
             const p = pathInput.value.trim();
             if (!p) { toast(t('dir.enter_path'), 'warning'); return; }
             try {
@@ -46,32 +36,37 @@
                 toast(t('dir.open_failed') + ': ' + err.message, 'error');
             }
         };
-        // Enter键快速跳转
         pathInput.onkeydown = (e) => {
-            if (e.key === 'Enter') loadDirListing(pathInput.value.trim());
+            if (e.key === 'Enter') { e.preventDefault(); loadDirListing(pathInput.value.trim()); }
         };
-        // 选择按钮：确认选择并关闭
-        document.getElementById('dirBrowserSelectBtn').onclick = () => {
+        listEl.onkeydown = (e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            const items = Array.from(listEl.querySelectorAll('button.sv-dir-item'));
+            if (!items.length) return;
+            e.preventDefault();
+            const idx = items.indexOf(document.activeElement);
+            const next = e.key === 'ArrowDown'
+                ? (idx + 1) % items.length
+                : (idx <= 0 ? items.length - 1 : idx - 1);
+            items[next].focus();
+        };
+        if (selectBtn) selectBtn.onclick = () => {
             const selected = pathInput.value.trim();
-            if (selected && _dirBrowserCallback) {
-                _dirBrowserCallback(selected);
-            }
+            if (selected && _dirBrowserCallback) _dirBrowserCallback(selected);
             Components.modal.closeModal('dirBrowserModal');
         };
     }
 
-    /**
-     * @function loadDirListing
-     * @description 加载指定路径的目录列表，显示驱动器、文件夹、父目录导航
-     * @param {string} path - 要加载的目录路径
-     * @returns {Promise<void>}
-     * @private
-     */
     async function loadDirListing(path) {
         const listEl = document.getElementById('dirBrowserList');
         const pathInput = document.getElementById('dirBrowserPathInput');
+        if (!listEl || !pathInput) return;
 
-        // 清空并显示加载状态
+        const seq = ++_dirSeq;
+        if (_dirAbort) { try { _dirAbort.abort(); } catch (e) { /* ignore */ } }
+        const ctrl = new AbortController();
+        _dirAbort = ctrl;
+
         listEl.innerHTML = '';
         const loadingDiv = document.createElement('div');
         loadingDiv.className = 'sv-dir-loading';
@@ -83,77 +78,50 @@
         loadingDiv.appendChild(loadingText);
         listEl.appendChild(loadingDiv);
 
+        const renderError = (msg) => {
+            if (seq !== _dirSeq) return;
+            listEl.innerHTML = '';
+            const errorDiv = document.createElement('div');
+            errorDiv.className = 'sv-dir-error';
+            errorDiv.textContent = msg || t('dir.error');
+            listEl.appendChild(errorDiv);
+        };
+
+        const makeItem = (targetPath, label, iconClass, labelClass) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'dir-item sv-dir-item';
+            btn.dataset.path = targetPath || '';
+            const icon = document.createElement('i');
+            icon.className = iconClass;
+            icon.setAttribute('aria-hidden', 'true');
+            const nameSpan = document.createElement('span');
+            nameSpan.className = labelClass;
+            nameSpan.textContent = label;
+            btn.appendChild(icon);
+            btn.appendChild(nameSpan);
+            btn.addEventListener('click', () => loadDirListing(btn.dataset.path));
+            return btn;
+        };
+
         try {
             const url = `/api/system/browse-dir?path=${encodeURIComponent(path)}`;
-            const response = await fetch(url);
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({ detail: 'Failed' }));
-                listEl.innerHTML = '';
-                const errorDiv = document.createElement('div');
-                errorDiv.className = 'sv-dir-error';
-                errorDiv.textContent = err.detail || t('dir.error');
-                listEl.appendChild(errorDiv);
-                return;
-            }
-            const data = await response.json();
-            pathInput.value = data.current_path || path;
+            const data = await api.get(url, { signal: ctrl.signal, timeoutMs: 30000 });
+            if (seq !== _dirSeq || ctrl.signal.aborted) return;
 
-            // 清空列表
+            pathInput.value = data.current_path || path;
             listEl.innerHTML = '';
             let hasItems = false;
 
-            // 父目录导航项（..)
             if (data.parent_path !== undefined && data.parent_path !== data.current_path) {
                 hasItems = true;
-                const itemDiv = document.createElement('div');
-                itemDiv.className = 'dir-item sv-dir-item';
-                itemDiv.dataset.path = data.parent_path || '';
-
-                const icon = document.createElement('i');
-                icon.className = 'bi bi-arrow-up-circle sv-text-muted';
-
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'sv-text-secondary';
-                nameSpan.textContent = '..';
-
-                itemDiv.appendChild(icon);
-                itemDiv.appendChild(nameSpan);
-
-                itemDiv.addEventListener('click', () => {
-                    loadDirListing(itemDiv.dataset.path);
-                });
-
-                listEl.appendChild(itemDiv);
+                listEl.appendChild(makeItem(data.parent_path || '', '..', 'bi bi-arrow-up-circle sv-text-muted', 'sv-text-secondary'));
             }
-
-            // 目录和驱动器列表
-            for (const item of data.items) {
+            for (const item of (Array.isArray(data.items) ? data.items : [])) {
                 hasItems = true;
-                const iconClass = item.type === 'drive' ? 'bi-hdd' : 'bi-folder-fill';
-                const iconColorClass = item.type === 'drive' ? 'sv-text-muted' : 'sv-text-warning';
-
-                const itemDiv = document.createElement('div');
-                itemDiv.className = 'dir-item sv-dir-item';
-                itemDiv.dataset.path = item.path;
-
-                const icon = document.createElement('i');
-                icon.className = `bi ${iconClass} ${iconColorClass}`;
-
-                const nameSpan = document.createElement('span');
-                nameSpan.className = 'sv-text-primary';
-                nameSpan.textContent = item.name;
-
-                itemDiv.appendChild(icon);
-                itemDiv.appendChild(nameSpan);
-
-                itemDiv.addEventListener('click', () => {
-                    loadDirListing(itemDiv.dataset.path);
-                });
-
-                listEl.appendChild(itemDiv);
+                const iconClass = item.type === 'drive' ? 'bi bi-hdd sv-text-muted' : 'bi bi-folder-fill sv-text-warning';
+                listEl.appendChild(makeItem(item.path, item.name, iconClass, 'sv-text-primary'));
             }
-
-            // 空目录提示
             if (!hasItems) {
                 const emptyDiv = document.createElement('div');
                 emptyDiv.className = 'sv-dir-empty';
@@ -161,11 +129,8 @@
                 listEl.appendChild(emptyDiv);
             }
         } catch (err) {
-            listEl.innerHTML = '';
-            const errorDiv = document.createElement('div');
-            errorDiv.className = 'sv-dir-error';
-            errorDiv.textContent = err.message;
-            listEl.appendChild(errorDiv);
+            if (ctrl.signal.aborted || (err && err.name === 'AbortError')) return;
+            renderError(err && err.message);
         }
     }
     Components.dirBrowser = { openDirBrowser };

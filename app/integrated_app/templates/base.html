@@ -19,9 +19,9 @@
     <!-- 主题初始化（防止闪烁，默认暗色主题） -->
     <script nonce="{{ csp_nonce | default('') }}">
         (function() {
-            var saved = localStorage.getItem('sv-theme-brand');
-            // 默认奶油浅色主题（品牌绿），仅当用户明确选择过才使用保存的主题
-            var theme = saved || 'light';
+            var saved = null;
+            try { saved = localStorage.getItem('sv-theme-brand'); } catch (e) {}
+            var theme = (saved === 'dark' || saved === 'light') ? saved : 'light';
             document.documentElement.setAttribute('data-theme', theme);
             // 防止加载时的过渡动画闪烁
             document.documentElement.classList.add('sv-theme-no-transition');
@@ -63,10 +63,10 @@
 
     <!-- 自定义样-->
     <!-- C6 分层并行加载（避免 Firefox @import 串行阻塞 FCP）；style.css 保留 @import 聚合供契约测试读取 -->
-    <link rel="stylesheet" href="/static/css/tokens.css?v=3.16.4">
-    <link rel="stylesheet" href="/static/css/base.css?v=3.16.4">
-    <link rel="stylesheet" href="/static/css/components.css?v=3.16.4">
-    <link rel="stylesheet" href="/static/css/pages.css?v=3.16.4">
+    <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_v | default('1') }}">
+    <link rel="stylesheet" href="/static/css/base.css?v={{ asset_v | default('1') }}">
+    <link rel="stylesheet" href="/static/css/components.css?v={{ asset_v | default('1') }}">
+    <link rel="stylesheet" href="/static/css/pages.css?v={{ asset_v | default('1') }}">
 
     {% block head %}{% endblock %}
 </head>
@@ -99,34 +99,34 @@
     <script defer src="/static/vendor/htmx/htmx.min.js?v=2.0.4"></script>
     <!-- 可见性状态机（CSP 收紧 S4 Phase 1）：show/hide/isVisible 单一出口，
          必须早于 core/components/app.js 与各页脚本加载（全局 SvVisibility） -->
-    <script defer src="/static/js/visibility.js?v=1.0.0"></script>
+    <script defer src="/static/js/visibility.js?v={{ asset_v | default('1') }}"></script>
     <!-- E1 core 层（无页面状态依赖的通用能力；顺序：i18n → api → format → dom → store） -->
-    <script defer src="/static/js/core/i18n.js?v=1.0.0"></script>
-    <script defer src="/static/js/core/api.js?v=1.0.0"></script>
-    <script defer src="/static/js/core/format.js?v=1.0.0"></script>
-    <script defer src="/static/js/core/dom.js?v=1.0.0"></script>
-    <script defer src="/static/js/core/store.js?v=1.0.0"></script>
+    <script defer src="/static/js/core/i18n.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/core/api.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/core/format.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/core/dom.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/core/store.js?v={{ asset_v | default('1') }}"></script>
     <!-- E2 components 层（依赖 core；顺序：toast → modal → 业务组件 → 进度/SSE/外设） -->
-    <script defer src="/static/js/components/toast.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/modal.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/license.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/upload.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/preview.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/compare.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/progress.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/sse.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/theme.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/locale.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/context-menu.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/dir-browser.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/history-actions.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/form.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/shortcuts.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/fonts.js?v=1.0.0"></script>
-    <script defer src="/static/js/components/task-center.js?v=1.0.0"></script>
+    <script defer src="/static/js/components/toast.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/modal.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/license.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/upload.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/preview.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/compare.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/progress.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/sse.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/theme.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/locale.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/context-menu.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/dir-browser.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/history-actions.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/form.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/shortcuts.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/fonts.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/task-center.js?v={{ asset_v | default('1') }}"></script>
     <!-- 应用装配入口（保持 window.SeedVR2 兼容 API）+ 视频对比 -->
-    <script defer src="/static/js/app.js?v=3.9.0"></script>
-    <script defer src="/static/js/components/video-compare.js?v=1.0.1"></script>
+    <script defer src="/static/js/app.js?v={{ asset_v | default('1') }}"></script>
+    <script defer src="/static/js/components/video-compare.js?v={{ asset_v | default('1') }}"></script>
 
     {% include "partials/sys-widget.html" %}
     {% include "partials/toast.html" %}

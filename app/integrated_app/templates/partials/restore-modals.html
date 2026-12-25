@@ -53,7 +53,7 @@
             <button id="onboardingSkip" type="button" class="sv-btn sv-btn-outline sv-onb-skip">
                 {{ t('restore.onboarding_skip') }}
             </button>
-            <button id="onboardingNext" type="button" class="sv-btn sv-btn-outline sv-onb-next sv-hidden">
+            <button id="onboardingNext" type="button" class="sv-btn sv-btn-outline sv-onb-next">
                 {{ t('restore.onboarding_next') }}
             </button>
             <button id="onboardingClose" type="button" class="sv-btn sv-btn-primary sv-onb-close">
@@ -66,9 +66,9 @@
 
 <!-- P1-1 首次使用协议确认（合规整改 2026-09-15；必须勾选后关闭，无遮罩关闭）。
      文案走 i18n 键（评估 R1/E20 整改 2026-11-06）；<b> 与 <a> 锚点留在模板（词表值不含 HTML）。 -->
-<div class="sv-modal-overlay sv-hidden" id="agreementModal">
-    <div class="sv-modal sv2-agreement-modal">
-        <h2 class="sv2-agreement-title">{{ t('restore.agreement_title') }}</h2>
+<div class="sv-modal-overlay sv-hidden" id="agreementModal" data-dismissible="false">
+    <div class="sv-modal sv2-agreement-modal" role="dialog" aria-modal="true" aria-labelledby="agreementTitle">
+        <h2 class="sv2-agreement-title" id="agreementTitle">{{ t('restore.agreement_title') }}</h2>
         <p class="sv2-agreement-text">{{ t('restore.agreement_intro_1') }}<b>{{ t('restore.agreement_intro_local') }}</b>{{ t('restore.agreement_intro_2') }}
             <a href="https://github.com/ReSerendipity/SeedVR2-Turbo/blob/main/docs/USER_AGREEMENT.md" target="_blank" rel="noopener">{{ t('restore.agreement_link_user') }}</a> {{ t('restore.agreement_connector') }}
             <a href="https://github.com/ReSerendipity/SeedVR2-Turbo/blob/main/docs/PRIVACY_POLICY.md" target="_blank" rel="noopener">{{ t('restore.agreement_link_privacy') }}</a>{{ t('restore.agreement_intro_3') }}</p>

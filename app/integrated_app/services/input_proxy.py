@@ -18,7 +18,9 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import threading
 import time
+import uuid
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -140,8 +142,13 @@ def thumbnails_dir() -> Path:
     return proxies_dir() / "thumbs"
 
 
+_THUMB_LOCKS_GUARD = threading.Lock()
+_THUMB_LOCKS: dict[str, threading.Lock] = {}
+_FFMPEG_THUMB_SEMAPHORE = threading.BoundedSemaphore(2)
+
+
 def ensure_thumbnail(record_id: int, src: str, task_type: str, size: int = 240) -> str | None:
-    """生成或复用历史记录缩略图 JPEG（按源文件 mtime 失效缓存）。
+    """生成或复用历史记录缩略图 JPEG（按源文件 mtime 命名，原子写避免并发坏图）。
 
     Args:
         record_id: 历史记录 ID（用于缓存命名）。
@@ -157,25 +164,39 @@ def ensure_thumbnail(record_id: int, src: str, task_type: str, size: int = 240) 
     root = thumbnails_dir()
     try:
         root.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        logger.debug("创建缩略图目录失败: %s", e)
-        return None
-    dst = root / f"{record_id}_{size}.jpg"
-    try:
         src_mtime = os.path.getmtime(src)
-        if dst.is_file() and dst.stat().st_mtime >= src_mtime and dst.stat().st_size > 0:
-            return str(dst)
-    except OSError:
+    except OSError as e:
+        logger.debug("准备缩略图目录失败: %s", e)
         return None
 
-    if task_type == "video":
-        ok = _extract_video_thumbnail(src, dst, size)
-    else:
-        ok = _make_image_thumbnail(src, dst, size)
-    if not ok:
-        dst.unlink(missing_ok=True)
-        return None
-    return str(dst)
+    # 文件名嵌入源文件 mtime：产物被覆盖后 URL 虽不变但 ETag/响应体立即刷新
+    dst = root / f"{record_id}_{size}_{int(src_mtime)}.jpg"
+    if dst.is_file() and dst.stat().st_size > 0:
+        return str(dst)
+
+    lock_key = f"{record_id}_{size}"
+    with _THUMB_LOCKS_GUARD:
+        lock = _THUMB_LOCKS.setdefault(lock_key, threading.Lock())
+    with lock:
+        if dst.is_file() and dst.stat().st_size > 0:
+            return str(dst)
+        tmp = root / f".{record_id}_{size}_{uuid.uuid4().hex}.tmp.jpg"
+        try:
+            if task_type == "video":
+                # 限制并发 ffmpeg 抽帧进程数，避免历史列表首屏拉起大量子进程
+                with _FFMPEG_THUMB_SEMAPHORE:
+                    ok = _extract_video_thumbnail(src, tmp, size)
+            else:
+                ok = _make_image_thumbnail(src, tmp, size)
+            if not ok or not tmp.is_file() or tmp.stat().st_size == 0:
+                return None
+            os.replace(tmp, dst)  # 同目录原子替换，读者不会看到半截 JPEG
+            for old in root.glob(f"{record_id}_{size}_*.jpg"):
+                if old != dst:
+                    old.unlink(missing_ok=True)
+            return str(dst)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _make_image_thumbnail(src: str, dst: Path, size: int) -> bool:

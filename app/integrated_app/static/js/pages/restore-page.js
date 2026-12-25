@@ -46,6 +46,43 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     let previewObjectUrl = null;
+    // 桌面原生拖入大文件的路径来源（替代 0 字节占位 File，避免污染预览/提交）
+    let externalPathFile = null;
+    function clearExternalPathFile() {
+        externalPathFile = null;
+        try { window.__seedvr2DraggedMeta = null; } catch (e) {}
+        const hidden = document.getElementById('draggedFilePath');
+        if (hidden) hidden.remove();
+    }
+    window.addEventListener('sv:external-file-ready', (e) => {
+        const d = (e && e.detail) || {};
+        if (!d.path) return;
+        const name = d.name || String(d.path).split(/[\\/]/).pop() || 'dropped';
+        const size = Number(d.size) || 0;
+        externalPathFile = { path: d.path, size, name, type: d.type || 'application/octet-stream' };
+        if (els.fileInput) els.fileInput.value = '';
+        if (previewObjectUrl) { URL.revokeObjectURL(previewObjectUrl); previewObjectUrl = null; }
+        const isVideo = externalPathFile.type.startsWith('video/');
+        if (els.fileInfo) {
+            SvVisibility.show(els.fileInfo, 'flex');
+            els.fileInfo.innerHTML = `
+                <div class="sv-fileinfo-main">
+                    <i class="bi ${isVideo ? 'bi-film' : 'bi-image'}"></i>
+                    <span class="sv-fileinfo-name" title="${SeedVR2.escapeHtml(d.path)}">${SeedVR2.escapeHtml(name)}</span>
+                    <span class="sv-fileinfo-size">${SeedVR2.formatFileSize(size)}</span>
+                    <span class="sv-fileinfo-duration" id="fileDuration"></span>
+                </div>
+                <button type="button" class="sv-btn sv-btn-outline sv-btn-xs" id="btnChangeFile">
+                    <i class="bi bi-arrow-repeat"></i> ${tr('restore.change_file')}
+                </button>`;
+            const btnChange = document.getElementById('btnChangeFile');
+            if (btnChange) btnChange.addEventListener('click', (ev) => { ev.stopPropagation(); clearExternalPathFile(); updateStartButton(); els.fileInput.click(); });
+        }
+        SvVisibility.hide(els.imagePreview);
+        const wg = document.getElementById('workflowGuide');
+        if (wg) SvVisibility.hide(wg);
+        updateStartButton();
+    });
     let scannedFiles = [];
     // 批量进度轮询（D2）：self-scheduling setTimeout 句柄 + 连续失败计数
     let batchInterval = null;
@@ -66,7 +103,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // 单任务由 app.js 的 SSE 生命周期广播事件；批量由本页轮询维护
     let taskRunning = false;
     let batchRunning = false;
-    const isTaskBusy = () => taskRunning || batchRunning ||
+    // 同步占用上传/预检/批量 POST 在途锁（补齐 SSE 启动前或批量响应前护栏为空的窗口）
+    let isSubmitting = false;
+    function makeIdempotencyKey() {
+        try { if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID(); } catch (e) {}
+        return 'idem-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    }
+    const isTaskBusy = () => isSubmitting || taskRunning || batchRunning ||
         (typeof SeedVR2 !== 'undefined' && SeedVR2.isRestoreTaskActive && SeedVR2.isRestoreTaskActive());
     document.addEventListener('sv:restore-task-start', () => { taskRunning = true; updateStartButton(); });
     document.addEventListener('sv:restore-task-end', () => { taskRunning = false; updateStartButton(); });
@@ -83,6 +126,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let _resolutionLastAutoValue = null;
     /** @type {string} 最近一次自动设置的依据（如 "1024×768"） */
     let _resolutionLastSource = '';
+    let lastMediaDims = null;
+    let lastRecommendation = null;
 
     /**
      * 根据两倍模式状态，同步更新输入框边框高亮、禁用状态与底部提示文字
@@ -145,6 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const shortEdge = Math.min(w, h);
                 const target = shortEdge * 2;
                 _resolutionLastSource = `${w}×${h}`;
+                lastMediaDims = { width: w, height: h };
                 if (toggle.checked) {
                     // 分辨率: short_edge × 2
                     input.value = String(target);
@@ -214,6 +260,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const shortEdge = Math.min(w, h);
                 const target = shortEdge * 2;
                 _resolutionLastSource = `${w}×${h}`;
+                lastMediaDims = { width: w, height: h };
                 if (toggle.checked) {
                     // 分辨率: short_edge × 2
                     input.value = String(target);
@@ -426,7 +473,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        const hasFile = els.fileInput.files.length > 0;
+        const hasFile = els.fileInput.files.length > 0 || !!externalPathFile;
         const isBatch = workMode === 'batch';
 
         btn.classList.remove('is-disabled');
@@ -466,29 +513,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function cancelRestore() {
-        // SeedVR2.confirm 使用回调模式：第三个参数是用户点"确认"后的回调
+        // 先等后端确认取消请求成功，再清理前端进度与释放并发护栏（失败保持跟踪并恢复取消按钮）
         function doCancel() {
-            // 无论后端是否成功，都强制关闭进度卡片和清除会话
             var savedTaskId = currentTaskId;
-            SeedVR2.hideCard('progressCard');
-            currentTaskId = null;
-            currentBatchId = null;
-            taskRunning = false;
-            if (SeedVR2.releaseRestoreTaskGuard) SeedVR2.releaseRestoreTaskGuard();
-            updateStartButton();
-            try { localStorage.removeItem('sv_restore_session'); } catch(e) {}
-
-            // 尝试通知后端取消（失败必须如实告知：前端已清理不代表后端真的停了）
-            if (savedTaskId) {
-                SeedVR2.api.post('/api/restore/' + savedTaskId + '/cancel').then(function() {
-                    SeedVR2.toast(tr('restore.task_cancelled'), 'info');
-                }).catch(function(err) {
-                    console.warn('Cancel API failed (frontend already cleaned):', err.message);
-                    SeedVR2.toast(tr('restore.cancel_failed') + ': ' + (err && err.message ? err.message : err), 'warning', 8000);
-                });
-            } else {
+            var cancelBtn = els.btnCancelRestore;
+            if (!savedTaskId) {
+                SeedVR2.hideCard('progressCard');
+                taskRunning = false;
+                if (SeedVR2.releaseRestoreTaskGuard) SeedVR2.releaseRestoreTaskGuard();
+                updateStartButton();
                 SeedVR2.toast(tr('restore.task_cancelled'), 'info');
+                return;
             }
+            if (cancelBtn) cancelBtn.disabled = true;
+            SeedVR2.api.post('/api/restore/' + encodeURIComponent(savedTaskId) + '/cancel', {}).then(function() {
+                SeedVR2.hideCard('progressCard');
+                currentTaskId = null;
+                taskRunning = false;
+                if (SeedVR2.releaseRestoreTaskGuard) SeedVR2.releaseRestoreTaskGuard();
+                updateStartButton();
+                try { localStorage.removeItem('sv_restore_session'); } catch(e) {}
+                SeedVR2.toast(tr('restore.task_cancelled'), 'info');
+            }).catch(function(err) {
+                if (cancelBtn) cancelBtn.disabled = false;
+                SeedVR2.toast(tr('restore.cancel_failed') + ': ' + (err && err.message ? err.message : err), 'warning', 8000);
+            });
         }
 
         try {
@@ -506,36 +555,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function cancelBatch() {
         function doCancelBatch() {
-            stopBatchPoll();
             var savedBatchId = currentBatchId;
             var savedTaskId = currentTaskId;
-            SvVisibility.hide(els.batchProgressCard);
-            clearBatchResults();
-            currentTaskId = null;
-            currentBatchId = null;
-            batchRunning = false;
-            taskRunning = false;
-            if (SeedVR2.releaseRestoreTaskGuard) SeedVR2.releaseRestoreTaskGuard();
-            updateStartButton();
-            try { localStorage.removeItem('sv_restore_session'); } catch(e) {}
-
-            // 尝试通知后端取消（失败也无妨，前端已清理）
-            var cancelPromise;
-            if (savedBatchId) {
-                cancelPromise = SeedVR2.api.post('/api/restore/batch/' + savedBatchId + '/cancel');
-            } else if (savedTaskId) {
-                cancelPromise = SeedVR2.api.post('/api/restore/' + savedTaskId + '/cancel');
-            }
-            if (cancelPromise) {
-                cancelPromise.then(function() {
-                    SeedVR2.toast(tr('restore.batch_task_cancelled'), 'info');
-                }).catch(function(err) {
-                    console.warn('Cancel API failed (frontend already cleaned):', err.message);
-                    SeedVR2.toast(tr('restore.cancel_failed') + ': ' + (err && err.message ? err.message : err), 'warning', 8000);
-                });
-            } else {
+            var cancelBtn = els.btnCancelBatch || els.btnCancelRestore;
+            var cancelUrl = savedBatchId
+                ? '/api/restore/batch/' + encodeURIComponent(savedBatchId) + '/cancel'
+                : (savedTaskId ? '/api/restore/' + encodeURIComponent(savedTaskId) + '/cancel' : null);
+            if (!cancelUrl) {
+                stopBatchPoll();
+                SvVisibility.hide(els.batchProgressCard);
+                clearBatchResults();
+                batchRunning = false;
+                taskRunning = false;
+                updateStartButton();
                 SeedVR2.toast(tr('restore.batch_task_cancelled'), 'info');
+                return;
             }
+            if (cancelBtn) cancelBtn.disabled = true;
+            SeedVR2.api.post(cancelUrl, {}).then(function() {
+                stopBatchPoll();
+                SvVisibility.hide(els.batchProgressCard);
+                clearBatchResults();
+                currentTaskId = null;
+                currentBatchId = null;
+                batchRunning = false;
+                taskRunning = false;
+                if (SeedVR2.releaseRestoreTaskGuard) SeedVR2.releaseRestoreTaskGuard();
+                updateStartButton();
+                try { localStorage.removeItem('sv_restore_session'); } catch(e) {}
+                SeedVR2.toast(tr('restore.batch_task_cancelled'), 'info');
+            }).catch(function(err) {
+                if (cancelBtn) cancelBtn.disabled = false;
+                // 后端未确认取消：继续轮询以跟踪仍在运行的任务
+                if (savedBatchId && !batchInterval && !batchEventSource) pollBatchProgress(savedBatchId);
+                SeedVR2.toast(tr('restore.cancel_failed') + ': ' + (err && err.message ? err.message : err), 'warning', 8000);
+            });
         }
 
         try {
@@ -573,85 +627,119 @@ document.addEventListener('DOMContentLoaded', () => {
         stopBatchPoll();
     });
 
-    // F2 首次引导「跟着做」：分步高亮 上传区 → 参数关键项 → 进度卡，
-    // 每步可跳过，? 键（经快捷帮助面板）可随时重开；保留 #onboardingModal /
-    // #onboardingClose / sv_onboarding_seen_v2 契约以兼容既有 E2E。
+    // F2 首次引导「跟着做」：底部非阻塞停靠卡片 + 聚光环，统一 closeTour 出口（ESC/遮罩/按钮全走它）。
     (function initGuidedOnboarding() {
-        var modal = document.getElementById('onboardingModal');
-        var spot = document.getElementById('onboardingSpotlight');
-        var skipBtn = document.getElementById('onboardingSkip');
-        var nextBtn = document.getElementById('onboardingNext');
-        var closeBtn = document.getElementById('onboardingClose');
-        var stepsEl = document.getElementById('onboardingSteps');
-        var descEl = document.getElementById('onboardingDesc');
-        var dots = document.querySelectorAll('#onboardingProgress .sv-onb-dot');
+        const modal = document.getElementById('onboardingModal');
+        const spot = document.getElementById('onboardingSpotlight');
+        const skipBtn = document.getElementById('onboardingSkip');
+        const nextBtn = document.getElementById('onboardingNext');
+        const closeBtn = document.getElementById('onboardingClose');
+        const stepsEl = document.getElementById('onboardingSteps');
+        const descEl = document.getElementById('onboardingDesc');
+        const dots = document.querySelectorAll('#onboardingProgress .sv-onb-dot');
         if (!modal) return;
 
-        var STEPS = [
-            { target: 'restoreUploadZone', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step1' },
-            { target: 'paramsSidebar', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step2' },
-            { target: 'progressCard', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step3' },
+        const STEPS = [
+            { target: 'restoreUploadZone', fallback: 'restoreUploadZone', descKey: 'restore.onboarding_step1' },
+            { target: 'paramsSidebar', fallback: 'btnToggleParams', descKey: 'restore.onboarding_step2' },
+            { target: 'btnStartRestore', fallback: 'btnStartRestoreCta', descKey: 'restore.onboarding_step3' },
         ];
-        var step = 0;
-        var active = false;
+        let step = 0;
+        let active = false;
+        let rafId = 0;
 
         function hideSpotlight() {
             if (spot) SvVisibility.hide(spot);
-            document.querySelectorAll('.sv-onb-highlight').forEach(function (el) {
-                el.classList.remove('sv-onb-highlight');
-            });
+            document.querySelectorAll('.sv-onb-highlight').forEach((el) => el.classList.remove('sv-onb-highlight'));
+        }
+
+        function resolveTarget(def) {
+            const drawer = window.matchMedia('(max-width: 1100px)').matches;
+            const primary = document.getElementById(def.target);
+            const visible = primary && primary.getClientRects().length > 0 && primary.offsetWidth > 0;
+            if (!visible || (drawer && def.fallback !== def.target)) {
+                return document.getElementById(def.fallback) || primary;
+            }
+            return primary;
         }
 
         function paintSpotlight() {
-            var def = STEPS[step];
-            var el = document.getElementById(def.target);
-            if (!spot || !el) { hideSpotlight(); return; }
-            // 目标元素在抽屉/折叠态时先展开，保证聚光可见
-            if (def.target === 'paramsSidebar' && typeof setParamsCollapsed === 'function') {
-                setParamsCollapsed(false);
+            // 外部代码移除 .show（如测试清理）时自动收敛，绝不残留聚光
+            if (!active || !modal.classList.contains('show')) {
+                hideSpotlight();
+                return;
             }
-            if (el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            var r = el.getBoundingClientRect();
-            var pad = 6;
+            const def = STEPS[step] || STEPS[0];
+            const el = resolveTarget(def);
+            if (!spot || !el) { hideSpotlight(); return; }
+            const r = el.getBoundingClientRect();
+            const pad = 6;
             spot.style.top = Math.max(0, r.top - pad) + 'px';
             spot.style.left = Math.max(0, r.left - pad) + 'px';
             spot.style.width = Math.max(0, r.width + pad * 2) + 'px';
             spot.style.height = Math.max(0, r.height + pad * 2) + 'px';
             SvVisibility.show(spot, 'block');
-            document.querySelectorAll('.sv-onb-highlight').forEach(function (x) { x.classList.remove('sv-onb-highlight'); });
+            document.querySelectorAll('.sv-onb-highlight').forEach((x) => x.classList.remove('sv-onb-highlight'));
             el.classList.add('sv-onb-highlight');
         }
 
+        const onViewportChange = () => {
+            if (!active) return;
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(paintSpotlight);
+        };
+
         function renderStep() {
-            var def = STEPS[step];
+            const def = STEPS[step] || STEPS[0];
             if (descEl) descEl.textContent = tr(def.descKey);
             if (stepsEl) {
-                stepsEl.querySelectorAll('.sv-onb-item').forEach(function (li, i) {
+                stepsEl.querySelectorAll('.sv-onb-item').forEach((li, i) => {
                     li.classList.toggle('is-current', i === step);
                     li.classList.toggle('is-done', i < step);
                 });
             }
-            dots.forEach(function (d, i) { d.classList.toggle('is-active', i === step); });
-            if (nextBtn) nextBtn.classList.toggle('sv-hidden', step >= STEPS.length - 1);
-            requestAnimationFrame(paintSpotlight);
+            dots.forEach((d, i) => d.classList.toggle('is-active', i === step));
+            if (nextBtn) {
+                nextBtn.classList.remove('sv-hidden');
+                nextBtn.textContent = step >= STEPS.length - 1 ? tr('restore.onboarding_ack') : tr('restore.onboarding_next');
+            }
+            onViewportChange();
+            const target = resolveTarget(def);
+            if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center', behavior: 'auto' });
+            onViewportChange();
         }
 
         function closeTour() {
+            if (!active && modal.classList.contains('sv-hidden')) return;
             active = false;
             modal.classList.remove('show');
             hideSpotlight();
-            setTimeout(function () { SvVisibility.hide(modal); }, 300);
-            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) {}
+            window.removeEventListener('resize', onViewportChange);
+            window.removeEventListener('scroll', onViewportChange, true);
+            setTimeout(() => { if (!active) SvVisibility.hide(modal); }, 300);
+            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) { /* ignore */ }
+            const prev = modal._previousFocus;
+            modal._previousFocus = null;
+            if (prev && typeof prev.focus === 'function') prev.focus();
         }
 
         function startTour() {
+            modal._previousFocus = document.activeElement;
             step = 0;
             active = true;
             SvVisibility.show(modal, 'flex');
-            requestAnimationFrame(function () { modal.classList.add('show'); renderStep(); });
+            window.addEventListener('resize', onViewportChange);
+            window.addEventListener('scroll', onViewportChange, true);
+            requestAnimationFrame(() => {
+                if (!active) return;
+                modal.classList.add('show');
+                renderStep();
+                if (nextBtn) nextBtn.focus();
+            });
         }
 
         function nextStep() {
+            if (!active) return;
             if (step < STEPS.length - 1) { step += 1; renderStep(); }
             else closeTour();
         }
@@ -659,16 +747,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (nextBtn) nextBtn.addEventListener('click', nextStep);
         if (closeBtn) closeBtn.addEventListener('click', closeTour);
         if (skipBtn) skipBtn.addEventListener('click', closeTour);
-        if (modal) modal.addEventListener('click', function (e) {
-            if (e.target === modal) closeTour();
-        });
-        window.addEventListener('resize', function () { if (active) paintSpotlight(); });
-        // 暴露给快捷帮助面板的「重开上手引导」按钮
+        // 注意：不再监听 overlay 自身遮罩点击——tour overlay 背景透明且 pointer-events:none，用户可直接操作目标控件
+
+        const modalApi = (window.SeedVR2Components && window.SeedVR2Components.modal) || null;
+        if (modalApi && modalApi.registerModalCloseHook) modalApi.registerModalCloseHook('onboardingModal', closeTour);
         window.SeedVR2Onboarding = { start: startTour, close: closeTour };
 
-        if (!localStorage.getItem('sv_onboarding_seen_v2')) {
+        let seen = '1';
+        try { seen = localStorage.getItem('sv_onboarding_seen_v2'); } catch (e) { seen = '1'; }
+        if (!seen) {
             startTour();
-            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) {}
+            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) { /* ignore */ }
         }
     })();
 
@@ -720,6 +809,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 上传区
     const restoreFileHandlers = {
         onFileSelected: (file) => {
+            clearExternalPathFile();
             SvVisibility.show(els.fileInfo, 'flex');
             const isImage = file.type.startsWith('image/');
             const isVideo = file.type.startsWith('video/');
@@ -809,6 +899,7 @@ document.addEventListener('DOMContentLoaded', () => {
             updateStartButton();
         },
         onFileCleared: () => {
+            clearExternalPathFile();
             SvVisibility.hide(els.fileInfo);
             els.fileInfo.innerHTML = '';
             if (previewObjectUrl) {
@@ -845,6 +936,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnClearImage) {
         btnClearImage.addEventListener('click', (e) => {
             e.stopPropagation();
+            clearExternalPathFile();
             // 清空文件input
             els.fileInput.value = '';
             // 触发onFileCleared回调
@@ -934,7 +1026,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `<div class="sv-batch-file-item">
                     <i class="bi ${icon} sv-text-muted"></i>
                     <span class="bf-name" title="${SeedVR2.escapeHtml(f.path)}">${SeedVR2.escapeHtml(f.relative)}</span>
-                    ${sizeText ? `<span class="sv-text-xs sv-text-muted sv-ml-auto" title="文件大小：${sizeText}">${sizeText}</span>` : ''}
+                    ${sizeText ? `<span class="sv-text-xs sv-text-muted sv-ml-auto" title="${SeedVR2.escapeHtml(tr('restore.file_size_label').replace('{size}', sizeText))}">${sizeText}</span>` : ''}
                 </div>`;
             }).join('');
 
@@ -1058,7 +1150,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!total) return;
         const pct = Math.max(0, Math.min(100, Math.round((loaded / total) * 100)));
         const bar = document.getElementById('progressBar');
-        if (bar) bar.style.width = pct + '%';
+        if (bar) bar.style.transform = 'scaleX(' + (pct / 100) + ')';
         const pctEl = document.getElementById('progressPct');
         if (pctEl) pctEl.textContent = pct + '%';
         const status = document.getElementById('taskStatus');
@@ -1261,25 +1353,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 基础参数（含隐藏字段）
         document.querySelectorAll('#paramsSidebar input[name], #paramsSidebar select[name]').forEach(input => {
-            if (input.closest('#advParams')) return;
+            if (input.closest('#advParams') || input.disabled) return;
             if (input.type === 'checkbox') {
-                if (input.disabled) return;
-                if (input.checked) {
-                    params.append(input.name, input.value || 'true');
-                }
+                if (input.checked) params.append(input.name, input.value || 'true');
             } else if (input.name) {
                 params.append(input.name, input.value);
             }
         });
 
-        // 高级参数（含隐藏字段）
-        els.advParams.querySelectorAll('input, select').forEach(input => {
+        // 高级参数（disabled 控件一律不提交，遵循 HTML 表单语义；锁定组值由同名启用 hidden 提供）
+        if (els.advParams) els.advParams.querySelectorAll('input[name], select[name]').forEach(input => {
+            if (input.disabled) return;
             if (input.type === 'checkbox') {
-                // Skip disabled checkboxes - their values are sent via hidden inputs
-                if (input.disabled) return;
-                if (input.checked) {
-                    params.append(input.name, input.value || 'true');
-                }
+                if (input.checked) params.append(input.name, input.value || 'true');
             } else if (input.name) {
                 params.append(input.name, input.value);
             }
@@ -1296,7 +1382,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const val = parseInt(raw, 10);
         if (!Number.isFinite(val) || val < 1) {
             batchSizeEl.value = 1;
-            SeedVR2.toast(tr('restore.batch_size_4n1'), 'warning');
+            SeedVR2.toast(tr('restore.batch_size_4n1').replace('{v}', '1'), 'warning');
             return false;
         }
         if ((val - 1) % 4 !== 0) {
@@ -1317,18 +1403,33 @@ document.addEventListener('DOMContentLoaded', () => {
      * 预检接口不可用时静默跳过，绝不因预检失败挡掉正常提交。
      * @returns {Promise<void>}
      */
+    function _vramEstimateShape() {
+        const resEl = document.getElementById('resolution');
+        const resolution = parseInt(resEl && resEl.value, 10) || 960;
+        let width = Math.round((resolution * 16) / 9), height = resolution;
+        if (lastMediaDims && lastMediaDims.width > 0 && lastMediaDims.height > 0) {
+            const scale = resolution / Math.min(lastMediaDims.width, lastMediaDims.height);
+            width = Math.max(16, Math.round(lastMediaDims.width * scale));
+            height = Math.max(16, Math.round(lastMediaDims.height * scale));
+        }
+        const f = els.fileInput && els.fileInput.files && els.fileInput.files[0];
+        const isVid = (f && f.type && f.type.startsWith('video/')) || (externalPathFile && externalPathFile.type && externalPathFile.type.startsWith('video/'));
+        const bEl = document.getElementById('batchSize');
+        const numFrames = isVid ? Math.max(1, parseInt((bEl && bEl.value) || '5', 10) || 5) : 1;
+        return { width, height, numFrames };
+    }
+
     async function preflightVramRisk() {
         try {
             const ditEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('ditModel'));
             const resEl = /** @type {HTMLInputElement|null} */ (document.getElementById('resolution'));
             if (!ditEl || !resEl) return;
             const ditModel = ditEl.value || '3b';
-            const resolution = parseInt(resEl.value, 10) || 960;
+            const shape = _vramEstimateShape();
             const modelName = ditModel.startsWith('7b_sharp_') ? '7b-sharp' : (ditModel.split('_')[0] || '3b');
-            const width = Math.round((resolution * 16) / 9);
             const resp = await SeedVR2.api.get(
                 `/api/system/gpu/recommend-params?model_name=${encodeURIComponent(modelName)}`
-                + `&width=${width}&height=${resolution}&num_frames=1`
+                + `&width=${shape.width}&height=${shape.height}&num_frames=${shape.numFrames}`
             );
             const rec = (resp && resp.success && resp.data) ? resp.data : null;
             if (!rec || rec.risk !== 'high') return;
@@ -1350,16 +1451,27 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // 开始单文件修复
+    // 开始单文件修复（外层同步占用提交锁，直到上传完成并接管进度 SSE 或失败释放）
     async function startRestore() {
-        normalizeBatchSize();
-        // 并发护栏（P0-4）：已有任务在跑时直接拒绝，避免覆盖进行中任务的 SSE 与 taskId
         if (isTaskBusy()) {
             SeedVR2.toast(tr('restore.task_running'), 'warning');
             return;
         }
+        isSubmitting = true;
+        updateStartButton();
+        try {
+            await _doStartRestore(makeIdempotencyKey());
+        } finally {
+            isSubmitting = false;
+            updateStartButton();
+        }
+    }
+
+    async function _doStartRestore(idempotencyKey) {
+        normalizeBatchSize();
         const file = els.fileInput.files[0];
-        if (!file) {
+        const extFile = externalPathFile;
+        if (!file && !extFile) {
             SeedVR2.toast(tr('restore.please_select_file'), 'warning');
             return;
         }
@@ -1381,8 +1493,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // 必须先于 F4 的 VRAM 网络预检——本地即可判定的超限文件不应发预检请求、更不该弹 VRAM 确认框。
         // 若设置请求尚未返回，等待其完成再判，避免竞态下跳过前置拦截（4 worker 并发实测踩过）。
         if (!uploadLimits.loaded) await fetchUploadLimits();
-        const limitMb = file.type.startsWith('video/') ? uploadLimits.videoMb : uploadLimits.imageMb;
-        if (limitMb > 0 && file.size > limitMb * 1024 * 1024) {
+        const effectiveType = file ? (file.type || '') : (extFile.type || '');
+        const effectiveSize = file ? file.size : extFile.size;
+        const limitMb = effectiveType.startsWith('video/') ? uploadLimits.videoMb : uploadLimits.imageMb;
+        if (limitMb > 0 && effectiveSize > limitMb * 1024 * 1024) {
             SeedVR2.toast(tr('restore.file_too_large').replace('{size}', String(limitMb)), 'error', 8000);
             return;
         }
@@ -1391,11 +1505,9 @@ document.addEventListener('DOMContentLoaded', () => {
         await preflightVramRisk();
 
         const params = collectParams();
-        // B18：桌面拖拽大文件走隐藏字段 file_path（后端按路径读 + PathGuard），
-        // 上传区 File 仅作 UI 占位；普通上传仍走 multipart file。
-        const draggedPath = document.getElementById('draggedFilePath');
-        if (draggedPath && draggedPath.value) {
-            params.append('file_path', draggedPath.value);
+        // B18：桌面拖拽大文件按路径提交（后端按路径读 + PathGuard）；普通上传走 multipart file。
+        if (extFile && extFile.path) {
+            params.append('file_path', extFile.path);
         } else {
             params.append('file', file);
         }
@@ -1409,11 +1521,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const uploadStartedAt = Date.now();
             const res = await SeedVR2.api.submitWithLoading(els.btnStartRestore,
                 SeedVR2.api.uploadRestore(params, {
-                    onProgress: (loaded, total) => renderUploadProgress(loaded, total, uploadStartedAt)
+                    onProgress: (loaded, total) => renderUploadProgress(loaded, total, uploadStartedAt),
+                    headers: { 'Idempotency-Key': idempotencyKey }
                 }),
                 { loadingText: tr('restore.processing') }
             );
             const taskData = (res && res.success && res.data) ? res.data : res;
+            if (!taskData || !taskData.task_id) {
+                throw new Error((taskData && taskData.error && taskData.error.message) || tr('restore.failed'));
+            }
             if (taskData && taskData.vram_warning) {
                 // 显存预检 medium 风险提示（成本治理 P1-2）：任务已接受但推理可能明显变慢
                 SeedVR2.toast(taskData.vram_warning, 'warning', 10000);
@@ -1428,8 +1544,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     taskType: taskData.task_type || 'image',
                     status: 'processing',
                     taskStatus: 'processing',
-                    fileName: file ? file.name : '',
-                    fileSize: file ? SeedVR2.formatFileSize(file.size) : '',
+                    fileName: file ? file.name : (extFile ? extFile.name : ''),
+                    fileSize: file ? SeedVR2.formatFileSize(file.size) : (extFile ? SeedVR2.formatFileSize(extFile.size) : ''),
                     progress: 0
                 });
                 SeedVR2.startRestoreProgressSSE(taskData.task_id, taskData.task_type || 'image');
@@ -1498,14 +1614,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 const params = collectParams();
                 params.append('folder_path', path);
 
+                if (isTaskBusy()) { SeedVR2.toast(tr('restore.task_running'), 'warning'); return; }
+                isSubmitting = true;
+                updateStartButton();
                 try {
                     clearBatchResults();
                     SeedVR2.showCard('batchProgressCard');
                     const data = await SeedVR2.api.submitWithLoading(els.btnStartBatch,
-                        SeedVR2.api.post('/api/restore/batch', params),
+                        SeedVR2.api.post('/api/restore/batch', params, { headers: { 'Idempotency-Key': makeIdempotencyKey() } }),
                         { loadingText: tr('common.processing') }
                     );
                     const batchData = data.data || data;
+                    if (!batchData || !batchData.batch_id) throw new Error(tr('video.batch_start_failed'));
                     if (batchData.vram_warning) {
                         // 显存预检 medium 风险提示（成本治理 P1-2）：任务已接受但推理可能明显变慢
                         SeedVR2.toast(batchData.vram_warning, 'warning', 10000);
@@ -1538,6 +1658,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 } catch (err) {
                     SeedVR2.toast(tr('video.batch_start_failed') + ': ' + err.message, 'error');
                     SeedVR2.hideCard('batchProgressCard');
+                } finally {
+                    isSubmitting = false;
+                    updateStartButton();
                 }
             }
         );
@@ -1577,8 +1700,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 } catch (e) { console.error('Batch SSE parse error:', e); }
             };
             es.onerror = () => {
-                // SSE 断开：关闭流并回退轮询（服务端终态也会自然结束流）
-                if (batchEventSource === es) { es.close(); batchEventSource = null; }
+                // 只有本批量任务仍处于运行中且句柄匹配时才回退轮询，避免终态停止后旧流触发二次轮询
+                if (batchEventSource !== es || !batchRunning || currentBatchId !== batchId) return;
+                es.close(); batchEventSource = null;
                 pollBatchOnce(batchId, BATCH_POLL_BASE_MS);
             };
         } catch (e) {
@@ -1689,6 +1813,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.error('Batch poll error (' + batchPollErrors + '):', err);
                 if (batchPollErrors >= BATCH_POLL_MAX_ERRORS) {
                     stopBatchPoll();
+                    // 轮询彻底失败时同步复位运行态与按钮，避免按钮永久禁用卡死
+                    batchRunning = false;
+                    updateStartButton();
+                    if (els.batchStatus) {
+                        els.batchStatus.className = 'sv-badge sv-badge-failed';
+                        els.batchStatus.textContent = tr('status.failed');
+                    }
+                    if (window.__seedvr2Shell && typeof window.__seedvr2Shell.invoke === 'function') {
+                        Promise.resolve(window.__seedvr2Shell.invoke('set_window_busy', { busy: false })).catch(() => {});
+                    }
                     SeedVR2.toast(
                         tr('restore.batch_poll_failed').replace('{count}', String(batchPollErrors)),
                         'error',
@@ -1864,6 +1998,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 重置
     function resetRestore() {
+        clearExternalPathFile();
         SeedVR2.resetRestore();
         taskRunning = false;
         batchRunning = false;
@@ -1965,7 +2100,14 @@ document.addEventListener('DOMContentLoaded', () => {
     })();
 
     // VRAM 预检 & 参数推荐
-    let lastRecommendation = null;
+    // 模型或分辨率变化后旧推荐失效，避免把旧模型推荐套到新模型上
+    const _invalidateRec = () => {
+        lastRecommendation = null;
+        const box = document.getElementById('vramRecommendResult');
+        if (box) SvVisibility.hide(box);
+    };
+    document.getElementById('ditModel')?.addEventListener('change', _invalidateRec);
+    document.getElementById('resolution')?.addEventListener('input', _invalidateRec);
     document.getElementById('btnVramRecommend')?.addEventListener('click', async () => {
         const ditModel = document.getElementById('ditModel').value;
         const resolution = parseInt(document.getElementById('resolution').value) || 960;
@@ -1974,20 +2116,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 从 dit_model 解析模型名和精度 (如 "3b_fp16" → model="3b", precision="fp16"；
         // 多下划线精度如 "7b_int8_convrot" 按后缀枚举匹配，不能依赖 split)
-        const KNOWN_PRECISIONS = ['int8_convrot', 'mxfp8', 'nvfp4', 'fp8', 'fp16'];
-        const precision = KNOWN_PRECISIONS.find((p) => ditModel.endsWith('_' + p)) || 'fp16';
-        let modelName = ditModel.startsWith('7b_sharp_') ? '7b-sharp' : (ditModel.split('_')[0] || '3b');
-
-        // 估算输入分辨率（resolution 是短边，假设 16:9）
-        const isLandscape = true;
-        const height = resolution;
-        const width = Math.round(resolution * (isLandscape ? 16/9 : 9/16));
+        const modelName = ditModel.startsWith('7b_sharp_') ? '7b-sharp' : (ditModel.split('_')[0] || '3b');
+        const shape = _vramEstimateShape();
 
         try {
             btn.disabled = true;
-            btn.innerHTML = '<i class="bi bi-hourglass-split"></i> 估算中...';
+            btn.innerHTML = '<i class="bi bi-hourglass-split"></i> ' + tr('system.vram_estimating');
 
-            const url = `/api/system/gpu/recommend-params?model_name=${encodeURIComponent(modelName)}&width=${width}&height=${height}&num_frames=1`;
+            const url = `/api/system/gpu/recommend-params?model_name=${encodeURIComponent(modelName)}&width=${shape.width}&height=${shape.height}&num_frames=${shape.numFrames}`;
             const resp = await SeedVR2.api.get(url);
 
             if (resp.success && resp.data) {
@@ -2084,29 +2220,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 键盘快捷键：Ctrl+Enter 开始修复，Esc 取消任务
     document.addEventListener('keydown', (e) => {
-        // 忽略输入框内的Enter（除了Ctrl组合）
-        const target = e.target;
-        const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable;
-
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            // 弹窗打开时不从背景触发提交；单处理器 + isSubmitting 锁防重复
+            if (document.querySelector('.sv-modal-overlay.show')) return;
             e.preventDefault();
-            if (isInput) return; // 在输入框时不触发，避免提交表单冲突
+            if (isTaskBusy()) return;
             // 判断当前模式：单文件或批量
             const activeTab = document.querySelector('.sv-mode-tab.active');
             const mode = activeTab ? activeTab.dataset.mode : 'single';
             if (mode === 'batch' && scannedFiles.length > 0 && !els.btnStartBatch.disabled) {
                 startBatch();
-            } else if (mode === 'single' && els.fileInput.files.length > 0 && !els.btnStartRestore.disabled) {
+            } else if (mode === 'single' && (els.fileInput.files.length > 0 || !!externalPathFile) && !els.btnStartRestore.disabled) {
                 startRestore();
             }
         } else if (e.key === 'Escape') {
-            // Esc 关闭模态框/帮助面板/取消任务
-            var obModal = document.getElementById('onboardingModal');
-            if (obModal && SvVisibility.isVisible(obModal)) {
-                obModal.classList.remove('show');
-                setTimeout(function() { SvVisibility.hide(obModal); }, 300);
-                return;
-            }
+            // 浮层由统一 modal.js（栈顶分派）处理；这里只处理非 modal 的浮动帮助与批量取消
+            if (document.querySelector('.sv-modal-overlay.show')) return; // 模态打开时不穿透触发取消任务
             var floatHelp = document.getElementById('floatHelp');
             if (floatHelp && floatHelp.classList.contains('sv-float-help--open')) {
                 floatHelp.classList.remove('sv-float-help--open');
@@ -2114,26 +2243,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (ht) ht.setAttribute('aria-expanded', 'false');
                 return;
             }
-            // Esc键取消确认框或进行中的任务
-            const confirmModal = document.getElementById('confirmModal');
-            if (confirmModal && confirmModal.classList.contains('show')) {
-                SeedVR2.closeModal('confirmModal');
-                return;
-            }
-            // 如果有正在进行的批量任务，取消批量
-            if (currentBatchId && SvVisibility.isVisible(els.batchProgressCard)) {
+            // 仅在抽屉关闭时把 ESC 留给批量取消确认（不自动取消，仍弹确认框）
+            var sbCollapsed = !sv2BodyEl || sv2BodyEl.classList.contains('sv2-sb-collapsed');
+            if (sbCollapsed && currentBatchId && els.batchProgressCard && SvVisibility.isVisible(els.batchProgressCard)) {
                 cancelBatch();
             }
-            // ESC also clears stale restore session
-            try {
-                var saved = localStorage.getItem('sv_restore_session');
-                if (saved) {
-                    var snap = JSON.parse(saved);
-                    if (snap.status === 'processing') {
-                        localStorage.removeItem('sv_restore_session');
-                    }
-                }
-            } catch(e) {}
         }
     });
 
@@ -2157,16 +2271,38 @@ document.addEventListener('DOMContentLoaded', () => {
         ic.setAttribute('aria-label', text);
     }
 
+    function _toBool(v) { return v === true || v === 'true' || v === 1 || v === '1'; }
+    function _groupHidden(group, name) {
+        return group.querySelector('input[type="hidden"][name="' + CSS.escape(name) + '"]');
+    }
+    function _applyGroupLockState(group, unlocked) {
+        const checkboxes = group.querySelectorAll('input[type="checkbox"]');
+        const lockIcons = group.querySelectorAll('.bi-lock-fill, .bi-unlock-fill');
+        group.classList.toggle('is-unlocked', unlocked);
+        checkboxes.forEach((cb) => {
+            cb.disabled = !unlocked;
+            if (!unlocked) cb.checked = cb.dataset.lockDefault !== '0';
+            const hid = _groupHidden(group, cb.name);
+            if (hid) { hid.value = cb.checked ? 'true' : 'false'; hid.disabled = unlocked; }
+        });
+        group.querySelectorAll('input[type="hidden"]').forEach((hi) => {
+            const paired = group.querySelector('input[type="checkbox"][name="' + CSS.escape(hi.name) + '"]');
+            if (!paired) hi.disabled = false;
+        });
+        lockIcons.forEach((ic) => {
+            ic.classList.toggle('bi-lock-fill', !unlocked);
+            ic.classList.toggle('bi-unlock-fill', unlocked);
+            _setLockTooltip(ic, unlocked);
+        });
+    }
+
     function _setupLockToggles() {
         const groups = document.querySelectorAll('.sv-adv-locked-group');
         groups.forEach((group) => {
-            // 在组内找到锁图标（可能多个，每个 checkbox 行一个也可共享同一组状态 —— 这里按"组名=第一个参数名"统一管理）
             const lockIcons = group.querySelectorAll('.bi-lock-fill, .bi-unlock-fill');
             const checkboxes = group.querySelectorAll('input[type="checkbox"]');
             const hiddenInputs = group.querySelectorAll('input[type="hidden"]');
             if (lockIcons.length === 0) return;
-
-            // 提取组的统一 key：用第一个 checkbox name 或第一个 hidden name
             let groupKey = '';
             const firstCheckbox = checkboxes[0];
             const firstHidden = hiddenInputs[0];
@@ -2174,38 +2310,30 @@ document.addEventListener('DOMContentLoaded', () => {
             else if (firstHidden && firstHidden.name) groupKey = firstHidden.name;
             if (!groupKey) return;
 
-            // 将组 key 存到 dataset 便于后续 apply / save
+            checkboxes.forEach((cb) => {
+                const hid = _groupHidden(group, cb.name);
+                const def = hid ? _toBool(hid.value) : cb.checked;
+                cb.dataset.lockDefault = def ? '1' : '0';
+            });
             group.dataset.lockGroup = groupKey;
 
-            // 绑定点击（每个锁图标都能触发同一组切换）
             lockIcons.forEach((icon) => {
                 icon.style.cursor = 'pointer';
                 icon.style.pointerEvents = 'auto';
-                icon.addEventListener('click', (e) => {
+                icon.setAttribute('role', 'button');
+                icon.setAttribute('tabindex', '0');
+                if (icon._lockBound) return;
+                icon._lockBound = true;
+                const trigger = (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    const unlocked = group.classList.toggle('is-unlocked');
-                    // 同步所有子控件（重新锁定时恢复系统推荐的勾选状态）
-                    checkboxes.forEach((cb) => { cb.disabled = !unlocked; if (!unlocked) cb.checked = true; });
-                    hiddenInputs.forEach((hi) => { hi.disabled = unlocked; });
-                    // 同步图标（类名 + 文案走同一入口，见 _setLockTooltip）
-                    lockIcons.forEach((ic) => {
-                        if (unlocked) {
-                            ic.classList.remove('bi-lock-fill');
-                            ic.classList.add('bi-unlock-fill');
-                        } else {
-                            ic.classList.remove('bi-unlock-fill');
-                            ic.classList.add('bi-lock-fill');
-                        }
-                        _setLockTooltip(ic, unlocked);
-                    });
-                    // 解锁状态变更 → 触发一次增量保存
+                    const unlocked = !group.classList.contains('is-unlocked');
+                    _applyGroupLockState(group, unlocked);
                     _queueSaveRestorePrefs(null, { [groupKey]: unlocked });
-                    // 视觉提示
-                    SeedVR2.toast(unlocked
-                        ? tr('status.optim_unlocked')
-                        : tr('status.optim_locked'), 'info');
-                });
+                    SeedVR2.toast(unlocked ? tr('status.optim_unlocked') : tr('status.optim_locked'), 'info');
+                };
+                icon.addEventListener('click', trigger);
+                icon.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') trigger(e); });
             });
         });
     }
@@ -2217,23 +2345,7 @@ document.addEventListener('DOMContentLoaded', () => {
         groups.forEach((group) => {
             const groupKey = group.dataset.lockGroup;
             if (!groupKey || !(groupKey in unlockState)) return;
-            const unlocked = Boolean(unlockState[groupKey]);
-            const lockIcons = group.querySelectorAll('.bi-lock-fill, .bi-unlock-fill');
-            const checkboxes = group.querySelectorAll('input[type="checkbox"]');
-            const hiddenInputs = group.querySelectorAll('input[type="hidden"]');
-            group.classList.toggle('is-unlocked', unlocked);
-            checkboxes.forEach((cb) => { cb.disabled = !unlocked; if (!unlocked) cb.checked = true; });
-            hiddenInputs.forEach((hi) => { hi.disabled = unlocked; });
-            lockIcons.forEach((ic) => {
-                if (unlocked) {
-                    ic.classList.remove('bi-lock-fill');
-                    ic.classList.add('bi-unlock-fill');
-                } else {
-                    ic.classList.remove('bi-unlock-fill');
-                    ic.classList.add('bi-lock-fill');
-                }
-                _setLockTooltip(ic, unlocked);
-            });
+            _applyGroupLockState(group, _toBool(unlockState[groupKey]));
         });
     }
 
@@ -2252,8 +2364,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const siblingCb = document.querySelector(`#paramsSidebar input[type="checkbox"][name="${CSS.escape(name)}"]`);
                 if (siblingCb && !siblingCb.disabled) return; // 以 checkbox 为准
             }
-            if (input.type === 'checkbox') {
-                values[name] = input.checked;
+                if (input.type === 'checkbox') {
+                    values[name] = input.checked;
+                } else if (input.type === 'hidden' && document.querySelector(`#paramsSidebar input[type="checkbox"][name="${CSS.escape(name)}"]`)) {
+                    values[name] = _toBool(input.value);
             } else if (input.type === 'number' || input.type === 'range') {
                 const parsed = parseFloat(input.value);
                 values[name] = Number.isFinite(parsed) ? parsed : (input.value || '');
@@ -2288,10 +2402,9 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 if (input.type === 'checkbox') {
                     const cb = /** @type {HTMLInputElement} */ (input);
-                    cb.checked = Boolean(saved);
-                    // 同步同名 hidden value（否则后端拿不到）
+                    cb.checked = _toBool(saved);
                     const siblingHidden = document.querySelector(`#paramsSidebar input[type="hidden"][name="${CSS.escape(name)}"]`);
-                    if (siblingHidden) siblingHidden.value = String(Boolean(saved));
+                    if (siblingHidden) siblingHidden.value = cb.checked ? 'true' : 'false';
                 } else if (input.type === 'number' || input.type === 'range') {
                     const parsed = typeof saved === 'number' ? saved : parseFloat(String(saved));
                     if (Number.isFinite(parsed)) input.value = String(parsed);
@@ -2401,10 +2514,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const ditModel = document.querySelector('#paramsSidebar [name="dit_model"]')?.value || '3b_fp16';
             const modelName = ditModel.includes('sharp') ? '7b-sharp' : String(ditModel).split('_')[0];
             const resInput = document.getElementById('resolution');
-            const res = parseInt(resInput && resInput.value, 10) || 2048;
+            const shape = _vramEstimateShape();
             const resp = await SeedVR2.api.get(
                 '/api/system/gpu/recommend-params?model_name=' + encodeURIComponent(modelName)
-                + '&width=' + res + '&height=' + res
+                + '&width=' + shape.width + '&height=' + shape.height + '&num_frames=' + shape.numFrames
             );
             const rec = (resp && resp.success && resp.data) ? resp.data : null;
             if (!rec) return;
@@ -2448,27 +2561,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnSaveAsDefault) {
         btnSaveAsDefault.addEventListener('click', async () => {
             try {
-                // 收集所有表单参数
-                const values = {};
-                const sidebar = document.getElementById('paramsSidebar');
-                if (sidebar) {
-                    sidebar.querySelectorAll('select[name], input[name]').forEach(el => {
-                        if (el.type === 'checkbox') {
-                            values[el.name] = el.checked ? 'true' : 'false';
-                        } else {
-                            // 注意：select 选"默认"(value="") 也必须记录，否则旧格式被悄悄保留
-                            values[el.name] = el.value;
-                        }
-                    });
-                }
-
-                // D7：默认设置后端单源（restore-preferences.defaults），localStorage 仅保留兼容镜像
+                const values = _collectRestoreFormValues();
                 const saved = await SeedVR2.saveRestorePrefs({ defaults: values, replace_defaults: true });
-                localStorage.setItem('seedvr2_restore_defaults', JSON.stringify((saved && saved.defaults) || values));
-
-                SeedVR2.toast('已保存为默认设置 ✓', 'success');
+                if (!saved) throw new Error(tr('restore.defaults_save_failed'));
+                try { localStorage.setItem('seedvr2_restore_defaults', JSON.stringify(saved.defaults || values)); } catch (e) { /* 镜像失败不影响后端已保存事实 */ }
+                SeedVR2.toast(tr('restore.defaults_saved'), 'success');
             } catch (e) {
-                SeedVR2.toast('保存失败：' + e.message, 'error');
+                SeedVR2.toast(tr('restore.defaults_save_failed') + ': ' + (e && e.message ? e.message : e), 'error');
             }
         });
     }
@@ -2492,13 +2591,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     : JSON.parse(localStorage.getItem('seedvr2_restore_defaults') || 'null');
                 if (values && Object.keys(values).length) {
                     _applyRestoreFormValues(values);
-                    await SeedVR2.saveRestorePrefs({ values });
-                    SeedVR2.toast('已重置为上次保存的默认值 ✓', 'success');
+                    const saved = await SeedVR2.saveRestorePrefs({ values });
+                    if (!saved) throw new Error(tr('restore.defaults_reset_failed'));
+                    SeedVR2.toast(tr('restore.defaults_reset_done'), 'success');
                 } else {
-                    SeedVR2.toast('还没有保存过默认设置，请先点击"保存为默认设置"', 'warning');
+                    SeedVR2.toast(tr('restore.defaults_none_saved'), 'warning');
                 }
             } catch (e) {
-                SeedVR2.toast('重置失败：' + e.message, 'error');
+                SeedVR2.toast(tr('restore.defaults_reset_failed') + ': ' + (e && e.message ? e.message : e), 'error');
             }
         });
     }
@@ -2506,6 +2606,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 模式切换标签（单文件/批量）+ URL hash 同步（重构：顶部工具条 + sv-mode-tab-pane）
     function switchMode(mode) {
         workMode = mode === 'batch' ? 'batch' : 'single';
+        if (workMode === 'batch' && externalPathFile) clearExternalPathFile();
 
         // 切换 mode-tab 的 active 状态
         document.querySelectorAll('.sv-mode-tab').forEach(function(tab) {
@@ -2718,10 +2819,10 @@ document.addEventListener('DOMContentLoaded', () => {
             presets = list;
             try { localStorage.setItem(PRESET_KEY, JSON.stringify(list)); } catch(e) {}
             // 后端持久化（失败不阻塞本地交互）
-            SeedVR2.saveRestorePrefs({ presets: list }).catch(() => {});
+            SeedVR2.saveRestorePrefs({ presets: list }).then((ok) => { if (!ok) console.warn('preset backend sync failed'); }).catch(() => {});
         };
         const renderSelect = () => {
-            sel.innerHTML = '<option value="">方案预设</option>' +
+            sel.innerHTML = '<option value="">' + SeedVR2.escapeHtml(tr('restore.preset_placeholder')) + '</option>' +
                 presets.map((p, i) => `<option value="${i}">${SeedVR2.escapeHtml(p.name)}</option>`).join('');
             if (btnDel) btnDel.disabled = true;
         };
@@ -2747,7 +2848,7 @@ document.addEventListener('DOMContentLoaded', () => {
             renderSelect();
             sel.value = String(list.length - 1);
             if (btnDel) btnDel.disabled = false;
-            SeedVR2.toast('已保存方案「' + name + '」');
+            SeedVR2.toast(tr('restore.preset_saved').replace('{name}', name), 'success');
         });
         sel.addEventListener('change', () => {
             const idx = sel.value;
@@ -2756,7 +2857,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!p) return;
             _applyRestoreFormValues(p.values);
             if (typeof syncResolutionUI === 'function') { try { syncResolutionUI(); } catch(e) {} }
-            SeedVR2.toast('已应用方案「' + p.name + '」');
+            SeedVR2.toast(tr('restore.preset_applied').replace('{name}', p.name), 'success');
         });
         if (btnDel) {
             btnDel.addEventListener('click', () => {
@@ -2767,7 +2868,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 list.splice(Number(idx), 1);
                 savePresets(list);
                 renderSelect();
-                SeedVR2.toast('已删除方案「' + name + '」');
+                SeedVR2.toast(tr('restore.preset_deleted').replace('{name}', name), 'success');
             });
         }
     })();
@@ -2791,7 +2892,7 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             e.stopImmediatePropagation(); // 阻断 setupUploadZone 的单文件处理
             if (typeof switchMode === 'function') switchMode('batch');
-            SeedVR2.toast('已切换到批量模式，请选择文件夹路径', 'info');
+            SeedVR2.toast(tr('restore.switched_batch_dir'), 'info');
             SeedVR2.openDirBrowser('', (path) => {
                 const fp = document.getElementById('folderPath');
                 if (fp && path) fp.value = path;
@@ -2803,8 +2904,12 @@ document.addEventListener('DOMContentLoaded', () => {
         tab.addEventListener('click', () => switchMode(tab.dataset.mode));
     });
 
-    // 从 URL hash 恢复模式，默认 single
+    // 从 URL hash 恢复模式，默认 single；hash 外部变化（前进后退/锚点）同步模式
     switchMode(location.hash === '#batch' ? 'batch' : 'single');
+    window.addEventListener('hashchange', () => {
+        const target = location.hash === '#batch' ? 'batch' : 'single';
+        if (target !== workMode) switchMode(target);
+    });
 
     // ===== 画布空态的「最近任务」条 =====
     // 全部复用既有能力：首页同一个 /api/system/history 接口、历史记录页同一套卡片视觉、

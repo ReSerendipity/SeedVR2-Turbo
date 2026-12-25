@@ -82,7 +82,13 @@
     "kbd_double_click": "Double-click",
     "kbd_space": "Space",
     "switch_font": "Switch heading font",
-    "copy": "Copy"
+    "copy": "Copy",
+    "view_details": "View details",
+    "font_group_modern": "Modern Chinese",
+    "font_group_calligraphy": "Chinese calligraphy",
+    "font_group_western": "Western artistic",
+    "switch_on": "On",
+    "switch_off": "Off"
   },
   "video": {
     "title": "Video Restoration",
@@ -432,7 +438,22 @@
     "gpu_help_msg": "1) Confirm an NVIDIA discrete GPU is installed. 2) Install/update the Game Ready or Studio driver from nvidia.com and reboot. 3) Once nvidia-smi lists the GPU, restart this service or click Retry.",
     "onboarding_skip": "Skip tour",
     "onboarding_next": "Next step",
-    "onboarding_restart": "Restart guided tour"
+    "onboarding_restart": "Restart guided tour",
+    "frames_progress": "{current} / {total} frames",
+    "eta_approx": "~{eta}",
+    "completing_soon": "Almost done",
+    "elapsed_time": "Elapsed {time}",
+    "task_not_exist": "Task not found",
+    "defaults_saved": "Default settings saved",
+    "defaults_save_failed": "Failed to save defaults",
+    "defaults_reset_done": "Reset to last saved defaults",
+    "defaults_none_saved": "No saved defaults yet. Click \"Save as default\" first",
+    "defaults_reset_failed": "Failed to reset defaults",
+    "preset_saved": "Preset \"{name}\" saved",
+    "preset_applied": "Preset \"{name}\" applied",
+    "preset_deleted": "Preset \"{name}\" deleted",
+    "switched_batch_dir": "Switched to batch mode; please choose a folder path",
+    "file_size_label": "File size: {size}"
   },
   "history": {
     "title": "History",
@@ -565,7 +586,8 @@
     "vram_estimate_btn": "Estimate & recommend",
     "vram_estimating": "Estimating...",
     "notice": "System notice",
-    "reconnected": "Reconnected"
+    "reconnected": "Reconnected",
+    "vram_blocks_on": "On ({blocks} blocks)"
   },
   "settings": {
     "title": "About",
@@ -787,7 +809,8 @@
     "action_apply_recommend": "Apply recommended settings",
     "action_manage_allowlist": "Manage allowed folders",
     "action_use_batch": "Switch to batch mode",
-    "action_open_downloads": "Go to Downloads"
+    "action_open_downloads": "Go to Downloads",
+    "timeout": "Request timed out"
   },
   "dir": {
     "empty": "Empty directory",

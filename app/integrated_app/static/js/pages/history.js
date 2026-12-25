@@ -12,6 +12,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // 当前范围（active / recycle）：回收站视图只渲染表格 + 恢复/彻底清除（B8）
     let currentScope = 'active';
     let lastRecords = null;
+    let lastTableHtml = '';
+    let lastCardsHtml = '';
+    // 请求序号守卫：防止慢的旧筛选/翻页响应覆盖新结果或旧错误覆盖成功表格
+    let _loadSeq = 0;
     // 统计只在首屏与手动「刷新」时拉取，翻页/筛选不再重算全库聚合
     let statsLoaded = false;
 
@@ -46,8 +50,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function loadHistory(page = 1) {
+        const seq = ++_loadSeq;
         currentPage = page;
-        if (currentScope === 'recycle') return loadRecycle(page);
+        if (currentScope === 'recycle') return loadRecycle(page, seq);
         if (!statsLoaded) {
             statsLoaded = true;
             loadStatistics();
@@ -67,6 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         try {
             const data = await SeedVR2.api.get(url);
+            if (seq !== _loadSeq) return;
 
             const records = data.records || [];
             totalRecords = data.total || 0;
@@ -101,12 +107,14 @@ document.addEventListener('DOMContentLoaded', () => {
                             </a>
                         </div>`;
                 }
+                lastTableHtml = '';
+                lastCardsHtml = '';
                 SvVisibility.hide(document.getElementById('pagination'));
                 updateSelection();
                 return;
             }
 
-            if (currentView === 'table') tbody.innerHTML = records.map(r => {
+            const tableHtml = records.map(r => {
                 const statusMap = {
                     pending: { badge: 'sv-badge-pending', text: tr('status.pending') },
                     processing: { badge: 'sv-badge-processing', text: tr('status.processing') },
@@ -124,11 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const safeTaskType = SeedVR2.escapeHtml(r.task_type);
 
                 const cancelButton = (r.status === 'pending' || r.status === 'processing')
-                    ? `<button class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record"
-                            hx-post="/api/system/history/${safeId}/cancel"
-                            hx-swap="none"
-                            hx-indicator="#historyLoading"
-                            hx-disabled-elt="this"
+                    ? `<button type="button" class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record" data-record-id="${safeId}"
                             title="${tr('common.cancel')}" aria-label="${tr('common.cancel')}">
                         <i class="bi bi-x-circle"></i>
                     </button>`
@@ -165,10 +169,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     </tr>`;
             }).join('');
 
-            // 填充卡片视图
-            const cardsEl = document.getElementById('historyCards');
-            if (cardsEl) {
-                if (currentView === 'cards') cardsEl.innerHTML = records.map(r => {
+            // 卡片视图 HTML 只缓存为字符串，不插入未激活 DOM；切换视图零网络请求
+            const cardsHtml = records.map(r => {
                     const statusMap = {
                         pending: { badge: 'sv-badge-pending', text: tr('status.pending') },
                         processing: { badge: 'sv-badge-processing', text: tr('status.processing') },
@@ -185,11 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const safeModelSize = r.model_size ? SeedVR2.escapeHtml(r.model_size.toUpperCase()) : '--';
 
                     const cancelButton = (r.status === 'pending' || r.status === 'processing')
-                        ? `<button class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record"
-                                hx-post="/api/system/history/${safeId}/cancel"
-                                hx-swap="none"
-                                hx-indicator="#historyLoading"
-                                hx-disabled-elt="this"
+                        ? `<button type="button" class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record" data-record-id="${safeId}"
                                 title="${tr('common.cancel')}" aria-label="${tr('common.cancel')}">
                             <i class="bi bi-x-circle"></i>
                         </button>`
@@ -221,24 +219,10 @@ document.addEventListener('DOMContentLoaded', () => {
                                 </button>
                             </div>
                         </div>`;
-                }).join('');
-
-                // 产物被清理时缩略图会 404 显示破图，降级为类型图标
-                SeedVR2.guardBrokenThumbs(cardsEl, 'bi-image');
-
-                // 让 HTMX 处理动态生成的取消按钮
-                if (typeof htmx !== 'undefined') {
-                    htmx.process(cardsEl);
-                }
-            }
-
-            // 表格缩略图同样需要降级（产物被清理时不显示破图）
-            SeedVR2.guardBrokenThumbs(document.getElementById('historyBody'), 'bi-image');
-
-            // 让 HTMX 处理动态生成的取消按钮
-            if (typeof htmx !== 'undefined') {
-                htmx.process(document.getElementById('historyBody'));
-            }
+            }).join('');
+            lastTableHtml = tableHtml;
+            lastCardsHtml = cardsHtml;
+            applyHistoryViewHtml();
 
             // 分页
             const paginationEl = document.getElementById('pagination');
@@ -249,6 +233,9 @@ document.addEventListener('DOMContentLoaded', () => {
             updateSelection();
 
         } catch (err) {
+            if (seq !== _loadSeq) return;
+            const cardsOnErr = document.getElementById('historyCards');
+            if (cardsOnErr) cardsOnErr.innerHTML = `<div class="sv-empty-state"><div class="empty-title">${tr('history.load_failed')}</div><div class="empty-desc">${SeedVR2.escapeHtml(err.message)}</div></div>`;
             document.getElementById('historyBody').innerHTML = `
                 <tr class="empty-row">
                     <td colspan="8">
@@ -268,7 +255,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadHistory(page);
             });
         } finally {
-            if (loadingEl) loadingEl.classList.remove('htmx-request');
+            if (seq === _loadSeq && loadingEl) loadingEl.classList.remove('htmx-request');
         }
     }
 
@@ -282,6 +269,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const historyRoot = document.getElementById('historyRoot');
     const btnViewTable = document.getElementById('btnViewTable');
     const btnViewCards = document.getElementById('btnViewCards');
+    function applyHistoryViewHtml() {
+        const tbody = document.getElementById('historyBody');
+        const cardsEl = document.getElementById('historyCards');
+        if (!tbody) return;
+        if (currentView === 'table') {
+            tbody.innerHTML = lastTableHtml;
+            if (cardsEl) cardsEl.innerHTML = '';
+            SeedVR2.guardBrokenThumbs(tbody, 'bi-image');
+        } else {
+            tbody.innerHTML = '';
+            if (cardsEl) {
+                cardsEl.innerHTML = lastCardsHtml;
+                SeedVR2.guardBrokenThumbs(cardsEl, 'bi-image');
+            }
+        }
+    }
+
     function setHistoryView(mode) {
         const cardsMode = mode === 'cards';
         currentView = cardsMode ? 'cards' : 'table';
@@ -289,10 +293,17 @@ document.addEventListener('DOMContentLoaded', () => {
         btnViewTable.classList.toggle('active', !cardsMode);
         btnViewCards.classList.toggle('active', cardsMode);
         // 视图切换后按新视图重渲染（只渲染激活视图，不重复拉统计）
-        if (lastRecords) loadHistory(currentPage);
+        if (lastRecords && currentScope === 'active') applyHistoryViewHtml();
     }
     btnViewTable.addEventListener('click', () => setHistoryView('table'));
     btnViewCards.addEventListener('click', () => setHistoryView('cards'));
+    // 跨 ≤768px 断点（缩窗/旋转屏幕/分屏）时同步视图并重绘，避免 CSS 隐藏表格后卡片未渲染
+    const onCompactChange = (ev) => {
+        const next = ev.matches ? 'cards' : 'table';
+        if (next !== currentView) setHistoryView(next);
+    };
+    if (typeof compactQuery.addEventListener === 'function') compactQuery.addEventListener('change', onCompactChange);
+    else if (typeof compactQuery.addListener === 'function') compactQuery.addListener(onCompactChange);
 
     // 首屏就按实际视图落 class（移动端默认卡片），与 setHistoryView 保持同一套状态
     if (currentView === 'cards') {
@@ -363,7 +374,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const qs = ids.map((id) => `record_ids=${encodeURIComponent(id)}`).join('&');
             const res = await SeedVR2.api.delete(`/api/system/history?${qs}`);
-            const count = (res && res.deleted_count) || ids.length;
+            const count = (res && res.deleted_count != null) ? res.deleted_count : ids.length;
             SeedVR2.toast(tr('history.batch_deleted').replace('{n}', String(count)), 'success');
             loadHistory(currentPage);
         } catch (err) {
@@ -371,17 +382,25 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // 取消任务请求完成后延迟刷新（自 hx-on::after-request 迁移：htmx 该属性经
-    // new Function 求值，被无 'unsafe-eval' 的 CSP 静默拦截——原行为本就失效，
-    // 迁移同时修复功能与 CSP 收紧前提，见 docs/CSP_TIGHTENING_ROADMAP.md S2）
-    document.body.addEventListener('htmx:afterRequest', (evt) => {
-        if (evt.target && evt.target.closest && evt.target.closest('.btn-cancel-record')) {
-            setTimeout(() => document.getElementById('btnRefresh').click(), 300);
+    // 取消任务：统一走 api.post（自动带 X-CSRF-Token 并支持 403 自愈），不再依赖 HTMX。
+    async function cancelHistoryRecord(btn) {
+        const id = btn.dataset.recordId || (btn.closest('[data-record-id]') && btn.closest('[data-record-id]').dataset.recordId);
+        if (!id || btn.disabled) return;
+        btn.disabled = true;
+        try {
+            await SeedVR2.api.post('/api/system/history/' + encodeURIComponent(id) + '/cancel', {});
+            SeedVR2.toast(tr('task.canceled'), 'info');
+            setTimeout(() => loadHistory(currentPage), 200);
+        } catch (err) {
+            SeedVR2.toast(tr('restore.cancel_failed') + ': ' + (err && err.message ? err.message : err), 'error', 8000);
+            btn.disabled = false;
         }
-    });
+    }
 
     // 使用事件委托处理删除按钮点击
     document.getElementById('historyBody').addEventListener('click', (e) => {
+        const cancelBtn = e.target.closest('.btn-cancel-record');
+        if (cancelBtn) { cancelHistoryRecord(cancelBtn); return; }
         const btn = e.target.closest('.btn-delete-record');
         if (btn) {
             const recordId = btn.dataset.recordId;
@@ -400,6 +419,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 卡片视图同样使用事件委托处理删除和更多操作
     document.getElementById('historyCards').addEventListener('click', (e) => {
+        const cancelBtn = e.target.closest('.btn-cancel-record');
+        if (cancelBtn) { cancelHistoryRecord(cancelBtn); return; }
         // 移动端回收站也走卡片视图，恢复/彻底清除同样在这里委托
         const restoreBtn = e.target.closest('.btn-recycle-restore');
         if (restoreBtn && restoreBtn.dataset.recordId) {
@@ -453,13 +474,15 @@ document.addEventListener('DOMContentLoaded', () => {
      * 删除默认是软删除（进回收站），本视图是「误删可恢复」的唯一入口；
      * 彻底清除走 DELETE /api/system/history/{id}?hard=true（连带清理产物文件）。
      */
-    async function loadRecycle(page = 1) {
+    async function loadRecycle(page = 1, seqArg) {
+        const seq = (typeof seqArg === 'number') ? seqArg : ++_loadSeq;
         currentPage = page;
         const loadingEl = document.getElementById('historyLoading');
         if (loadingEl) loadingEl.classList.add('htmx-request');
         const tbody = document.getElementById('historyBody');
         try {
             const data = await SeedVR2.api.get(`/api/system/history/recycle?page=${page}&page_size=${pageSize}`);
+            if (seq !== _loadSeq) return;
             const records = data.records || [];
             totalRecords = data.total || 0;
             lastRecords = records;
@@ -484,6 +507,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="empty-desc">${tr('history.recycle_empty_desc')}</div>
                         </div>`;
                 }
+                lastTableHtml = '';
+                lastCardsHtml = '';
                 SvVisibility.hide(document.getElementById('pagination'));
                 updateSelection();
                 return;
@@ -558,6 +583,9 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('btnNextPage').disabled = currentPage >= totalPages;
             updateSelection();
         } catch (err) {
+            if (seq !== _loadSeq) return;
+            const cardsErr = document.getElementById('historyCards');
+            if (cardsErr) cardsErr.innerHTML = `<div class="sv-empty-state"><div class="empty-title">${tr('history.load_failed')}</div></div>`;
             tbody.innerHTML = `
                 <tr class="empty-row">
                     <td colspan="8">
@@ -569,7 +597,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </td>
                 </tr>`;
         } finally {
-            if (loadingEl) loadingEl.classList.remove('htmx-request');
+            if (seq === _loadSeq && loadingEl) loadingEl.classList.remove('htmx-request');
         }
     }
 
@@ -630,6 +658,7 @@ document.addEventListener('DOMContentLoaded', () => {
         SvVisibility.set(btnClearHistoryEl, !recycle);
         SvVisibility.set(btnPurgeRecycle, recycle);
         historyRoot.classList.toggle('sv-history-recycle', recycle);
+        if (recycle) { lastTableHtml = ''; lastCardsHtml = ''; }
         if (recycle) {
             // 移动端 CSS 只认卡片视图，切范围时视图跟随，避免整页空白
             currentView = compactQuery.matches ? 'cards' : 'table';
