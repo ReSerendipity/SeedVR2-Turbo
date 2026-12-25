@@ -50,6 +50,21 @@ class _FakeQueue:
         return False
 
 
+def _patch_accounting(monkeypatch):
+    """P3-a：成功/失败记账收敛到 restore_accounting，patch 目标同步迁移。"""
+    from app.integrated_app.services import restore_accounting as ra
+
+    mocks = {
+        "quality_breaker": MagicMock(record_output_luma=MagicMock()),
+        "vram_leak_detector": MagicMock(record=MagicMock()),
+        "metrics_collector": MagicMock(record_inference=MagicMock()),
+        "oom_breaker": MagicMock(record_success=MagicMock(), record_failure=MagicMock()),
+    }
+    for name, mock in mocks.items():
+        monkeypatch.setattr(ra, name, mock)
+    return mocks
+
+
 def _app_config(tmp_path) -> dict:
     return {
         "runtime": {
@@ -72,9 +87,7 @@ class TestBatchVideoParamPassthrough:
         media = _make_png(tmp_path / "v.png")
         eng = _FakeEngine()
         monkeypatch.setattr(rb.model_registry, "get_engine", lambda: eng)
-        monkeypatch.setattr(rb, "quality_breaker", MagicMock(record_output_luma=MagicMock()))
-        monkeypatch.setattr(rb, "vram_leak_detector", MagicMock(record=MagicMock()))
-        monkeypatch.setattr(rb, "metrics_collector", MagicMock(record_inference=MagicMock()))
+        _patch_accounting(monkeypatch)
 
         batch_id = "batch-video-params"
         task_state_store.get_cached_or_create(
@@ -160,9 +173,7 @@ class TestBatchRetryCounters:
         media = _make_png(tmp_path / "retry.png")
         eng = _FakeEngine()
         monkeypatch.setattr(rb.model_registry, "get_engine", lambda: eng)
-        monkeypatch.setattr(rb, "quality_breaker", MagicMock(record_output_luma=MagicMock()))
-        monkeypatch.setattr(rb, "vram_leak_detector", MagicMock(record=MagicMock()))
-        monkeypatch.setattr(rb, "metrics_collector", MagicMock(record_inference=MagicMock()))
+        _patch_accounting(monkeypatch)
 
         batch_id = "batch-retry-counters"
         item_ok1 = {"path": "a.png", "name": "a.png", "status": "completed", "output_path": "a_out.png"}
@@ -224,9 +235,7 @@ class TestDoubleResCap:
         media = _make_png(tmp_path / "big.png", size=(2400, 1600))
         eng = _FakeEngine()
         monkeypatch.setattr(rb.model_registry, "get_engine", lambda: eng)
-        monkeypatch.setattr(rb, "quality_breaker", MagicMock(record_output_luma=MagicMock()))
-        monkeypatch.setattr(rb, "vram_leak_detector", MagicMock(record=MagicMock()))
-        monkeypatch.setattr(rb, "metrics_collector", MagicMock(record_inference=MagicMock()))
+        _patch_accounting(monkeypatch)
 
         batch_id = "batch-double-res-cap"
         task_state_store.get_cached_or_create(
