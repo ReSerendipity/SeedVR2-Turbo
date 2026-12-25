@@ -176,6 +176,15 @@ CLI 输出格式和退出码适合脚本及 AI agent 调用。图像/视频修�
 
 本项目采用 [Apache License 2.0](LICENSE) 开源协议。Copyright 2024-2026 ReSerendipity。
 
+### 占位能力（未实现，勿按已完成宣传）
+
+以下能力当前只有接口或降级路径，README 其他段落不应把它们描述为已可用：
+
+- **GPU 驱动版本探测**：`gpu_backend.py` 的 `driver_version` 暂未实现，硬件页不显示驱动版本。
+- **RIFE 文件级插帧**：`video_processor.py` 仅提供张量接口；按文件路径的插帧流水线尚未接入真实 RIFE 模型，调用会走原视频直出并记录 debug 日志。
+- **其他占位开关**：若后续新增占位能力，必须在本节登记后再合并。
+
+
 ---
 
 ## English
@@ -314,3 +323,11 @@ Follow the [org-level contributing guide](https://github.com/ReSerendipity/.gith
 ### License
 
 Released under the [Apache License 2.0](LICENSE). Copyright 2024-2026 ReSerendipity.
+
+### Placeholder capabilities (not implemented)
+
+The following only expose interfaces or degraded paths; do not describe them as available elsewhere in this README:
+
+- **GPU driver version probing**: `driver_version` in `gpu_backend.py` is not implemented yet; the hardware page omits it.
+- **File-level RIFE frame interpolation**: `video_processor.py` only provides tensor interfaces; the file-path interpolation pipeline is not wired to a real RIFE model yet and falls back to passing the source video through with a debug log.
+- **Other placeholder switches**: any new placeholder capability must be registered in this section before merging.
