@@ -8,6 +8,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "retry_start",
                 "restart_service",
+                "get_startup_status",
                 "trigger_check_update",
                 "open_update_dialog",
                 "check_update",
@@ -21,6 +22,7 @@ fn main() {
                 "save_window_state",
                 "read_dragged_file",
                 "register_dragged_path",
+                "inspect_dropped_paths",
                 "get_dragged_file_size",
                 "get_app_config",
                 "set_notification_sound",
