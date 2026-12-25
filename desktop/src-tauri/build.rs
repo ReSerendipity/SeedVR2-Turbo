@@ -7,6 +7,7 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "retry_start",
+                "get_startup_status",
                 "restart_service",
                 "get_startup_status",
                 "trigger_check_update",

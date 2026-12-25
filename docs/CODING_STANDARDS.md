@@ -75,7 +75,8 @@ grep -rn --include='*.py' -iE 'C:\\Users|/home/|/Users/' .
 > `FIX_LOG.md`、本地预检脚本 `precheck.ps1` 按「干净交付」决策只保留在维护者本机，**未随仓库分发**（见 `.gitignore`）；
 > `CONTRIBUTING.md` 与 `docs/project/` 的公开子集已随仓库分发，其中 `docs/project/` 自 2026-10-20
 > （`47a918e` 解除 docs/ 忽略）起已包含 ARCHITECTURE / CONSTRAINTS / FIRST_TIME_USER_GUIDE /
-> MODULE_MAP / PROJECT_CONTEXT / model_algorithm_analysis，其余本地文档不随仓库分发。
+> MODULE_MAP / PROJECT_CONTEXT / model_algorithm_analysis，其余（KNOWN_ISSUES / PORTABLE_BUNDLES /
+> AI_DEV_SOPS）本地文档仍未跟踪、不随仓库分发。
 > 本节把其中对外必须可执行的两块——**禁区声明**与**门禁口径**——摘成公开子集，使克隆后即可遵守，
 > 不依赖任何未分发文件；需要更细的规则请在 Issue / PR 中向维护者询问。
 > 冲突裁决顺序：代码与配置 > 本仓库追踪文件 > 本节摘录。

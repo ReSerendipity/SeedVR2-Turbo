@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-25T19:56:01.813370",
+  "generated_at": "2026-12-25T19:58:25.727169",
   "generator": "scripts/generate_integrity_manifest.py",
   "description": "核心安全模块 SHA256 完整性清单，用于启动时自检",
   "files": {

@@ -1,11 +1,19 @@
 //! 文件拖拽支持（对应指导文档任务 4）。
 //!
-//! 数据流与安全边界：
-//! - 原生拖入路径只由 `main.rs` 的 `on_webview_event(DragDrop::Drop)` 写入 [`DraggedFiles`]
-//!   白名单；前端 invoke 命令**绝不可自行扩充白名单**（防 XSS / 恶意本地页借 IPC 读盘）。
-//! - 命令侧仅允许查询/读取「已通过原生 Drop 授权」且在服务端允许的媒体扩展名集合内的普通文件。
-//! - `main.rs` 在把路径转发给 JS `tauri://drag-drop` 事件前已完成白名单登记，因此桥接层
-//!   大文件走「查询大小 → register_dragged_path 校验授权 → 按路径提交」，小文件走 base64 兜底。
+//! 文件拖拽支持（对应指导文档任务 4）。
+//!
+//! 数据流：
+//! - Tauri 原生把 `tauri://drag-drop`（含**本地绝对路径**）转发给 WebView，
+//!   由前端桥接脚本 `desktop-bridge.js` 消费并区分文件/文件夹：
+//!   单文件 → 调 [`read_dragged_file`] 读字节构造 File 填入上传区并自动开始；
+//!   多文件/文件夹 → 切批量模式并授权扫描目录（HTML5 drop 拿不到真实路径）。
+//! - Rust 侧职责：在 main.rs 的 `on_window_event` 把拖入路径登记进 [`DraggedFiles`]
+//!   白名单（Tauri 2 主窗口的拖放事件由窗口层 `WindowEvent::DragDrop` 派发；
+//!   `on_webview_event` 分支保留作兜底。见 Issue #227），
+//!   [`read_dragged_file`] 只允许读取白名单内的文件，
+//!   防止 WebView 借该命令任意读取磁盘。
+//!
+//! 拖放事件 payload 与 Tauri 转发给前端的一致：`{ paths: string[], position }`。
 
 use std::collections::{HashSet, VecDeque};
 use std::fs;
