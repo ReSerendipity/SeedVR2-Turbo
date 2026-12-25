@@ -28,9 +28,50 @@
      * @returns {string} 错误消息文本
      */
     function parseApiError(response, data) {
+        const status = response && response.status;
         if (data?.error?.message) return data.error.message;
-        if (data?.detail) return typeof data.detail === 'string' ? data.detail : httpStatusText(response.status);
-        return httpStatusText(response.status);
+        if (Array.isArray(data?.detail) && data.detail.length) {
+            const fields = data.detail.slice(0, 4).map((item) => {
+                const loc = Array.isArray(item.loc) ? item.loc.slice(1).join('.') : '';
+                return loc ? `${loc}: ${item.msg || ''}` : String(item.msg || '');
+            }).filter(Boolean).join('; ');
+            if (fields) return fields;
+        }
+        if (typeof data?.detail === 'string' && data.detail) return data.detail;
+        if (typeof data?.error === 'string' && data.error) return data.error;
+        return httpStatusText(status || 0);
+    }
+
+    function toApiError(response, data) {
+        const err = new Error(parseApiError(response, data));
+        err.status = response ? response.status : 0;
+        err.code = (data && data.error && data.error.code) || null;
+        err.data = data;
+        return err;
+    }
+
+    async function readJsonSafe(response) {
+        if (response.status === 204 || response.status === 205) return {};
+        const text = await response.text();
+        if (!text) return {};
+        try { return JSON.parse(text); } catch (e) {
+            throw new Error('响应不是有效的 JSON (HTTP ' + response.status + ')');
+        }
+    }
+
+    function mergeHeaders(base, extra) {
+        const out = {};
+        const copy = (h) => {
+            if (!h) return;
+            if (typeof Headers !== 'undefined' && h instanceof Headers) {
+                h.forEach((v, k) => { out[k] = v; });
+            } else {
+                Object.keys(h).forEach((k) => { out[k] = h[k]; });
+            }
+        };
+        copy(base);
+        copy(extra);
+        return out;
     }
 
     // ===== CSRF Token Helper =====
@@ -62,14 +103,38 @@
      * token 缺失被 403 拦截。依旧是 Double-Submit Cookie，不降级安全性。
      * @returns {Promise<string|null>} 引导后的 CSRF Token 值
      */
-    async function ensureCsrfToken() {
+    let _csrfBootstrapPromise = null;
+    function ensureCsrfToken() {
         let token = getCsrfToken();
-        if (token) {
-            return token;
+        if (token) return Promise.resolve(token);
+        if (!_csrfBootstrapPromise) {
+            // 并发请求单飞：拉轻量只读接口让中间件种下签名 cookie，避免同时下载整页 HTML
+            _csrfBootstrapPromise = fetch('/api/system/ping', { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+                .catch(() => null)
+                .then(() => {
+                    _csrfBootstrapPromise = null;
+                    return getCsrfToken();
+                });
         }
-        // 安全方法 (GET) 会触发中间件种下 csrf_token cookie；用 no-store 防止拿到缓存页
-        await fetch('/', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
-        return getCsrfToken();
+        return _csrfBootstrapPromise;
+    }
+
+    async function fetchWithOptionalTimeout(url, init, timeoutMs) {
+        if (!timeoutMs || timeoutMs <= 0 || typeof AbortController === 'undefined') {
+            return fetch(url, init);
+        }
+        const ctrl = new AbortController();
+        const external = init.signal;
+        if (external) {
+            if (external.aborted) ctrl.abort();
+            else external.addEventListener('abort', () => ctrl.abort(), { once: true });
+        }
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            return await fetch(url, { ...init, signal: ctrl.signal });
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     /**
@@ -84,16 +149,19 @@
     async function csrfSafeFetch(url, options = {}) {
         await ensureCsrfToken();
         for (let attempt = 0; attempt < 2; attempt++) {
-            const headers = { ...(options.headers || {}), ...csrfHeaders() };
-            const response = await fetch(url, { ...options, headers });
-            if (response.status !== 403 || attempt === 1) {
+            const headers = { ...mergeHeaders(options.headers, csrfHeaders()) };
+            const response = await fetchWithOptionalTimeout(url, { credentials: 'same-origin', ...options, headers }, options.timeoutMs);
+            if (response.status !== 403) return response;
+            // 只对明确的 CSRF token 失效重试一次；PathGuard 等业务 403 绝不重发非幂等请求
+            let errData = null;
+            try { errData = JSON.parse(await response.clone().text()); } catch (e) { errData = null; }
+            if (attempt === 1 || !errData || !errData.error || errData.error.code !== 'CSRF_INVALID') {
                 return response;
             }
-            // 排空并关闭 403 响应体，释放连接；随后读取服务端补发的新 token 重试
-            response.text().catch(() => {});
+            await response.text().catch(() => {}); // 排空响应释放连接
             await ensureCsrfToken();
         }
-        return new Response(JSON.stringify({ error: 'CSRF token 验证失败' }), { status: 403 });
+        return response;
     }
 
     /**
@@ -108,13 +176,13 @@
          * @returns {Promise<Object>} 解析后的JSON响应数据
          * @throws {Error} 请求失败时抛出包含错误消息的Error对象
          */
-        async get(url) {
-            const response = await fetch(url);
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                throw new Error(parseApiError(response, data));
+        async get(url, options = {}) {
+            const response = await fetchWithOptionalTimeout(url, { credentials: 'same-origin', ...options }, options.timeoutMs);
+            const data = await readJsonSafe(response);
+            if (!response.ok || (data && data.success === false)) {
+                throw toApiError(response, data);
             }
-            return response.json();
+            return data;
         },
 
         /**
@@ -125,19 +193,22 @@
          * @returns {Promise<Object>} 解析后的JSON响应数据
          * @throws {Error} 请求失败时抛出包含错误消息的Error对象
          */
-        async post(url, data) {
+        async post(url, data, options = {}) {
             const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
-            const headers = isFormData ? {} : { 'Content-Type': 'application/json' };
+            const defaultHeaders = isFormData ? {} : { 'Content-Type': 'application/json' };
+            const headers = mergeHeaders(defaultHeaders, options.headers);
             const response = await csrfSafeFetch(url, {
                 method: 'POST',
                 headers,
                 body: isFormData ? data : JSON.stringify(data),
+                signal: options.signal,
+                timeoutMs: options.timeoutMs,
             });
-            if (!response.ok) {
-                const errData = await response.json().catch(() => ({}));
-                throw new Error(parseApiError(response, errData));
-            }
-            return response.json();
+            const errData = response.ok ? null : await response.json().catch(() => ({}));
+            if (!response.ok) throw toApiError(response, errData);
+            const result = await readJsonSafe(response);
+            if (result && result.success === false) throw toApiError({ status: response.status }, result);
+            return result;
         },
 
         /**
@@ -147,13 +218,15 @@
          * @returns {Promise<Object>} 解析后的JSON响应数据
          * @throws {Error} 请求失败时抛出包含错误消息的Error对象
          */
-        async delete(url) {
-            const response = await csrfSafeFetch(url, { method: 'DELETE' });
+        async delete(url, options = {}) {
+            const response = await csrfSafeFetch(url, { method: 'DELETE', headers: options.headers, signal: options.signal, timeoutMs: options.timeoutMs });
             if (!response.ok) {
                 const data = await response.json().catch(() => ({}));
-                throw new Error(parseApiError(response, data));
+                throw toApiError(response, data);
             }
-            return response.json();
+            const result = await readJsonSafe(response);
+            if (result && result.success === false) throw toApiError({ status: response.status }, result);
+            return result;
         },
 
         /**
@@ -168,34 +241,43 @@
         async uploadRestore(formData, options = {}) {
             const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
             await ensureCsrfToken();
+            const extraHeaders = options.headers || {};
             for (let attempt = 0; attempt < 2; attempt++) {
                 const result = await new Promise((resolve) => {
                     const xhr = new XMLHttpRequest();
                     xhr.open('POST', '/api/restore', true);
-                    const headers = csrfHeaders();
+                    if (options.timeoutMs) xhr.timeout = options.timeoutMs;
+                    const headers = mergeHeaders(extraHeaders, csrfHeaders());
                     Object.keys(headers).forEach((name) => xhr.setRequestHeader(name, headers[name]));
                     if (onProgress) {
-                        // 上传阶段进度（fetch 无法观测请求体上传进度，故此处用 XHR）
                         xhr.upload.onprogress = (evt) => {
                             if (evt.lengthComputable) onProgress(evt.loaded, evt.total);
                         };
+                    }
+                    if (options.signal) {
+                        if (options.signal.aborted) { xhr.abort(); }
+                        else options.signal.addEventListener('abort', () => xhr.abort(), { once: true });
                     }
                     xhr.onload = () => {
                         let data = {};
                         try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { data = {}; }
                         resolve({ status: xhr.status, data });
                     };
-                    xhr.onerror = () => resolve({ status: 0, data: {} });
+                    xhr.onerror = () => resolve({ status: 0, data: {}, reason: 'network' });
+                    xhr.ontimeout = () => resolve({ status: 0, data: {}, reason: 'timeout' });
+                    xhr.onabort = () => resolve({ status: 0, data: {}, reason: 'abort' });
                     xhr.send(formData);
                 });
-                if (result.status === 403 && attempt === 0) {
-                    // 与 csrfSafeFetch 同款自愈：服务端在 403 里补发新 token，读回后重试一次
+                if (result.status === 403 && attempt === 0 && result.data && result.data.error && result.data.error.code === 'CSRF_INVALID') {
                     await ensureCsrfToken();
                     continue;
                 }
-                if (result.status === 0) throw new Error(t('error.network_error'));
-                if (result.status < 200 || result.status >= 300) {
-                    throw new Error(parseApiError({ status: result.status }, result.data));
+                if (result.status === 0) {
+                    const msg = result.reason === 'abort' ? '上传已取消' : (result.reason === 'timeout' ? t('error.timeout') : t('error.network_error'));
+                    throw new Error(msg);
+                }
+                if (result.status < 200 || result.status >= 300 || (result.data && result.data.success === false)) {
+                    throw toApiError({ status: result.status }, result.data);
                 }
                 return result.data;
             }
@@ -215,7 +297,12 @@
          */
         async submitWithLoading(btn, promise, options = {}) {
             if (!btn || !(btn instanceof Element)) return promise;
-            const originalHtml = btn.innerHTML;
+            if (typeof btn._loadingDepth !== 'number') {
+                btn._loadingDepth = 0;
+                btn._savedHtml = btn.innerHTML;
+                btn._savedDisabled = btn.disabled;
+            }
+            btn._loadingDepth += 1;
             const spinner = options.loadingHtml || '<span class="sv-spinner sv-spinner-sm"></span>';
             const loadingText = options.loadingText || '';
             btn.disabled = true;
@@ -223,9 +310,12 @@
             try {
                 return await promise;
             } finally {
-                btn.disabled = false;
-                if (options.restoreHtml !== false) {
-                    btn.innerHTML = originalHtml;
+                btn._loadingDepth = Math.max(0, btn._loadingDepth - 1);
+                if (btn._loadingDepth === 0) {
+                    btn.disabled = btn._savedDisabled;
+                    if (options.restoreHtml !== false) btn.innerHTML = btn._savedHtml;
+                    delete btn._savedHtml;
+                    delete btn._savedDisabled;
                 }
             }
         },

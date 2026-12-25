@@ -22,20 +22,34 @@ pub const BUSY_TITLE: &str = "SeedVR2 - 处理中...";
 /// 前端桥接脚本（编译期内嵌，运行时以 initialization_script 注入）
 pub const BRIDGE_JS: &str = include_str!("../../src/desktop-bridge.js");
 
-/// 判断 URL 是否属于应用自身（允许在 WebView 内导航）。
-/// 放行：`tauri:`/`about:`/`ipc:`/`data:` 内部协议、`127.0.0.1`/`localhost`（本机后端）。
+/// 判断 URL 是否为壳自身的非网络内部协议（本地启动页 / about:blank / IPC）。
 pub fn is_internal_url(url: &tauri::Url) -> bool {
     match url.scheme() {
-        "tauri" | "about" | "ipc" | "data" => true,
-        "http" | "https" => matches!(url.host_str(), Some("127.0.0.1") | Some("localhost") | Some("tauri.localhost") | None),
+        "tauri" | "about" | "ipc" => true,
+        "http" => url.host_str() == Some("tauri.localhost"),
         _ => false,
     }
 }
 
-/// 用系统默认浏览器打开外部链接
+/// 判断 URL 是否为本进程托管的 Python 后端页面（严格匹配 host=127.0.0.1 且端口等于当前后端端口）。
+/// 其他 loopback 端口（如本机其它恶意/开发 HTTP 服务）不在 WebView 内放行，从而不授予远程 IPC。
+pub fn is_internal_backend_url(url: &tauri::Url, backend_port: u16) -> bool {
+    backend_port != 0
+        && url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port_or_known_default() == Some(backend_port)
+}
+
+/// 用系统默认浏览器打开外部链接（仅放行 http/https，拒绝 file:/自定义协议等本地协议滥用）。
 pub fn open_external(url: &str) {
-    if let Err(e) = open::that(url) {
-        log::warn!("打开外部链接失败 {url}: {e}");
+    match tauri::Url::parse(url) {
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {
+            if let Err(e) = open::that(parsed.as_str()) {
+                log::warn!("打开外部链接失败 {url}: {e}");
+            }
+        }
+        Ok(_) => log::warn!("拒绝打开非 http(s) 外链协议: {url}"),
+        Err(e) => log::warn!("外部链接解析失败 {url}: {e}"),
     }
 }
 
@@ -135,6 +149,7 @@ pub fn set_busy_title(app: &AppHandle, busy: bool) {
 /// 构建主窗口：恢复状态 + 外部链接拦截 + 桥接脚本注入。
 /// 初始 visible(false)，几何就绪后 show 避免状态恢复闪烁。
 pub fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let py_state = app.state::<std::sync::Arc<crate::python_process::PythonState>>().inner().clone();
     let win = apply_saved_state(
         WebviewWindowBuilder::new(
             app,
@@ -154,8 +169,9 @@ pub fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(true)
         .visible(false)
         .initialization_script(BRIDGE_JS)
-        .on_navigation(|url| {
-            if is_internal_url(url) {
+        .on_navigation(move |url| {
+            let backend_port = py_state.process.lock().map(|p| p.port()).unwrap_or(0);
+            if is_internal_url(url) || is_internal_backend_url(url, backend_port) {
                 true
             } else {
                 open_external(url.as_str());
@@ -269,10 +285,22 @@ mod tests {
     #[test]
     fn internal_urls_allowed() {
         assert!(is_internal_url(&tauri::Url::parse("tauri://localhost/index.html").unwrap()));
-        assert!(is_internal_url(&tauri::Url::parse("http://127.0.0.1:7870/").unwrap()));
-        assert!(is_internal_url(&tauri::Url::parse("http://localhost:5173/").unwrap()));
         assert!(is_internal_url(&tauri::Url::parse("about:blank").unwrap()));
         assert!(is_internal_url(&tauri::Url::parse("http://tauri.localhost/index.html").unwrap()));
+        assert!(is_internal_backend_url(&tauri::Url::parse("http://127.0.0.1:7870/").unwrap(), 7870));
+        assert!(!is_internal_backend_url(&tauri::Url::parse("http://127.0.0.1:9999/").unwrap(), 7870));
+        assert!(!is_internal_backend_url(&tauri::Url::parse("http://localhost:7870/").unwrap(), 7870));
+        assert!(!is_internal_url(&tauri::Url::parse("data:text/html,<script>1</script>").unwrap()));
+        assert!(!is_internal_url(&tauri::Url::parse("http://127.0.0.1:5173/").unwrap()));
+    }
+
+    #[test]
+    fn external_links_reject_non_http_schemes() {
+        // 不实际打开系统浏览器，仅断言解析分支拒绝非 http(s)
+        for u in ["file:///C:/Windows/win.ini", "javascript:alert(1)", "ms-settings:display"] {
+            let parsed = tauri::Url::parse(u).unwrap();
+            assert!(!matches!(parsed.scheme(), "http" | "https"));
+        }
     }
 
     #[test]
