@@ -20,6 +20,7 @@ API 路由前缀：/api/restore（由子模块注册）
 
 import logging
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -60,7 +61,36 @@ ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".flv", ".w
 MAX_IMAGE_SIZE = 50 * 1024 * 1024
 MAX_VIDEO_SIZE = 500 * 1024 * 1024
 
-MAX_RETRIES = 2
+# P3-d：客户端幂等键合法格式（字母/数字/下划线/点/连字符，≤64 字符）。
+# 单文件（upload.py）与批量（batch.py）共用同一份校验，避免两处正则漂移。
+_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def resolve_idempotency_key(request, form_key: str | None) -> str | None:
+    """解析并校验客户端幂等键（P1-4；P3-d 收敛为单一实现）。
+
+    优先取请求头 ``Idempotency-Key``，回退表单字段 ``idempotency_key``。
+
+    Args:
+        request: FastAPI/Starlette 请求对象（需有 headers）。
+        form_key: 表单字段 idempotency_key（可选）。
+
+    Returns:
+        str | None: 规范化后的幂等键；未提供返回 None。
+
+    Raises:
+        HTTPException: 幂等键格式非法时抛出 400。
+    """
+    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
+    if not raw:
+        return None
+    if not _IDEMPOTENCY_KEY_RE.match(raw):
+        raise HTTPException(
+            status_code=400,
+            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
+        )
+    return raw
+
 
 logger = logging.getLogger(__name__)
 

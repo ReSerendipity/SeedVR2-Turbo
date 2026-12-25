@@ -18,7 +18,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import re
 import uuid
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -55,21 +54,15 @@ from app.integrated_app.utils.response import respond_success
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/restore", tags=["修复"])
 
-# P1-4：客户端幂等键合法格式（与 upload.py 一致）
-_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# P1-4：客户端幂等键校验已统一到 common.resolve_idempotency_key（P3-d 去重）
 
 
 def _resolve_idempotency_key(request: Request, form_key: str | None) -> str | None:
-    """解析并校验批量任务幂等键（P1-4）。格式非法抛 400。"""
-    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
-    if not raw:
-        return None
-    if not _IDEMPOTENCY_KEY_RE.match(raw):
-        raise HTTPException(
-            status_code=400,
-            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
-        )
-    return raw
+    """解析并校验批量任务幂等键（P3-d：实现统一在 common.resolve_idempotency_key）。
+
+    保留本函数名作为模块级别名，兼容既有调用方与测试。
+    """
+    return common.resolve_idempotency_key(request, form_key)
 
 
 @router.post("/batch")

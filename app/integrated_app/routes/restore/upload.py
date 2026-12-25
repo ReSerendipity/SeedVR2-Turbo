@@ -20,7 +20,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import uuid
 from pathlib import Path
 
@@ -63,8 +62,7 @@ from app.integrated_app.utils.response import respond_success
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/restore", tags=["修复"])
 
-# P1-4：客户端幂等键合法格式（字母/数字/下划线/点/连字符，≤64 字符）
-_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# P1-4：客户端幂等键校验已统一到 common.resolve_idempotency_key（P3-d 去重）
 
 
 def _lineage_parameters(params_json: str, task_type: str) -> str:
@@ -97,25 +95,11 @@ def _lineage_parameters(params_json: str, task_type: str) -> str:
 
 
 def _resolve_idempotency_key(request: Request, form_key: str | None) -> str | None:
-    """解析并校验客户端幂等键（P1-4）。
+    """解析并校验客户端幂等键（P3-d：实现统一在 common.resolve_idempotency_key）。
 
-    优先取请求头 ``Idempotency-Key``，回退表单字段 ``idempotency_key``。
-
-    Returns:
-        str | None: 规范化后的幂等键；未提供返回 None。
-
-    Raises:
-        HTTPException: 幂等键格式非法时抛出 400。
+    保留本函数名作为模块级别名，兼容既有调用方与测试。
     """
-    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
-    if not raw:
-        return None
-    if not _IDEMPOTENCY_KEY_RE.match(raw):
-        raise HTTPException(
-            status_code=400,
-            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
-        )
-    return raw
+    return common.resolve_idempotency_key(request, form_key)
 
 
 @router.post("/")

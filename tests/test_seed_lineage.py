@@ -16,7 +16,7 @@ import pytest
 
 from app.integrated_app.config_models import ImageRestoreParams
 from app.integrated_app.engine_interface import RestoreResult
-from app.integrated_app.services import restore_service
+from app.integrated_app.services import restore_preflight, restore_tasks
 from app.integrated_app.services.restore_service import (
     apply_ffmpeg_lineage,
     merge_degradation_into_parameters,
@@ -83,9 +83,9 @@ def _patch_service_dependencies(monkeypatch, engine):
         "vram_leak_detector": MagicMock(),
     }
     for name, mock in mocks.items():
-        monkeypatch.setattr(restore_service, name, mock)
+        monkeypatch.setattr(restore_tasks, name, mock)
     monkeypatch.setattr(
-        restore_service,
+        restore_preflight,
         "_load_app_config_dict",
         lambda: {"runtime": {"retry": {"enabled": False}}},
     )
