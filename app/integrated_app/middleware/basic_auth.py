@@ -156,6 +156,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         max_auth_failures: int = 5,
         auth_failure_window_seconds: float = 300.0,
         auth_ban_seconds: float = 600.0,
+        trust_proxy: bool = False,
     ):
         """初始化 Basic Auth 中间件。
 
@@ -167,12 +168,19 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
             max_auth_failures: 触发封禁的窗口内认证失败次数上限（<=0 禁用）。
             auth_failure_window_seconds: 失败计数滑动窗口时长（秒）。
             auth_ban_seconds: 认证封禁时长（秒）。
+            trust_proxy: 是否信任 X-Forwarded-For 作为客户端 IP（默认 False，
+                也可经环境变量 SEEDVR2_TRUST_PROXY=1 开启；与限流中间件同一策略）。
         """
         super().__init__(app)
+        from app.integrated_app.middleware.rate_limit import trust_proxy_enabled
+
         self._username = username
         # 环境变量优先级高于配置文件 (避免密码明文存配置)
         self._password = os.environ.get("SEEDVR2_AUTH_PASSWORD", password)
         self._realm = realm
+        # P1-8：反向代理后直连 IP 恒为代理地址——不信任 XFF 时一个攻击者触发封禁
+        # 会连坐所有用户；显式开启 SEEDVR2_TRUST_PROXY=1 时改按 XFF 最左地址计数
+        self._trust_proxy = trust_proxy or trust_proxy_enabled()
         # 预计算期望的 Authorization 头值 (常量时间比较的基准)
         expected = f"{username}:{self._password}"
         self._expected_b64 = base64.b64encode(expected.encode("utf-8")).decode("ascii")
@@ -184,8 +192,10 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         logger.info(f"Basic Auth 已启用 (realm={realm}, user={username})")
 
     def _client_ip(self, request: Request) -> str:
-        """提取客户端 IP（与 rate_limit 同策略：默认不信 XFF）。"""
-        return request.client.host if request.client else "unknown"
+        """提取客户端 IP（与 rate_limit 共用 resolve_client_ip 策略）。"""
+        from app.integrated_app.middleware.rate_limit import resolve_client_ip
+
+        return resolve_client_ip(request, self._trust_proxy)
 
     async def dispatch(self, request: Request, call_next):
         """中间件分发方法，验证每个请求的 Authorization 头。
@@ -198,6 +208,11 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
             Response: 验证通过则继续处理；封禁期返回 429；
                 否则返回 401 Unauthorized。
         """
+        # P1-6：CORS 预检请求（OPTIONS）不携带凭据，放行给最外层 CORSMiddleware 应答，
+        # 避免开启 BasicAuth 后浏览器跨域预检被 401 拦截
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
         client_ip = self._client_ip(request)
 
         # 封禁期内直接拒绝，不再比对凭据（先封禁判断，防绕过）

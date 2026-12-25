@@ -408,7 +408,8 @@ class TestRestoreTaskFlow:
         out_file = out_dir / "out.webp"
         in_file.write_bytes(b"fake-png-bytes")
         out_file.write_bytes(b"fake-webp-bytes")
-        outside_file = tmp_path / "outside.png"
+        # test_app 夹具已把本用例 tmp_path 纳入白名单，越界素材需放在 tmp_path 之外
+        outside_file = tmp_path.parent / f"outside-asset-{uuid.uuid4().hex[:8]}.png"
         outside_file.write_bytes(b"outside-bytes")
 
         batch_id = f"batch-asset-{uuid.uuid4().hex[:8]}"
