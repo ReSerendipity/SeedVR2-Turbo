@@ -22,6 +22,7 @@ SeedVR2 - 应用服务器入口模块
     - 观察者模式实现模型状态到 SSE 的桥接
 """
 
+import asyncio
 import logging
 import logging.handlers
 import os
@@ -359,11 +360,27 @@ def create_app(config: dict | None = None) -> FastAPI:
                         message="输出路径不在允许的目录范围内",
                         status=403,
                     )
-                task_id = _engine_scheduler.submit(
+                task_id = _engine_scheduler.prepare(
                     engine_name=engine_name,
                     input_path=input_path,
                     output_path=output_path,
                 )
+                # P3-e：经统一 TaskQueue 单 worker 串行执行——历史实现走调度器自有
+                # ThreadPoolExecutor，与主队列并行推理会抢同一张 GPU（两份模型同时驻留）
+                from app.integrated_app.exceptions import TaskQueueFullError
+
+                try:
+                    await app.state.task_queue.submit(
+                        task_id,
+                        lambda tid=task_id: asyncio.to_thread(_engine_scheduler.execute, tid),
+                    )
+                except TaskQueueFullError as e:
+                    _engine_scheduler.mark_error(task_id, e.message)
+                    return respond_error(
+                        code="TASK_QUEUE_FULL",
+                        message=e.message,
+                        status=503,
+                    )
                 return respond_success({"task_id": task_id})
             except Exception:
                 logger.exception("引擎任务提交失败")
