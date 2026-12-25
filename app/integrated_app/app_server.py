@@ -140,13 +140,6 @@ def create_app(config: dict | None = None) -> FastAPI:
     if env_origins:
         allowed_origins = [origin.strip() for origin in env_origins.split(",") if origin.strip()]
     allow_credentials = "*" not in allowed_origins
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=allowed_origins,
-        allow_credentials=allow_credentials,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     app.add_middleware(CSRFMiddleware)
 
@@ -438,6 +431,18 @@ def create_app(config: dict | None = None) -> FastAPI:
     # 安全响应头中间件（M-02）：最外层，确保全部响应（含 401/403/429）携带 CSP 等安全头。
     # 必须最后注册（Starlette add_middleware 为 LIFO，最后添加 = 最先执行 / 响应最后装配）。
     app.add_middleware(SecurityHeadersMiddleware, config=config)
+
+    # P1-6：CORS 必须位于最外层（LIFO 下最后注册 = 最先执行）——历史实现把它注册在
+    # 最前面（最内层），导致 CSRF 403 / BasicAuth 401 / RateLimit 429 等中间件直接
+    # 产生的响应不带 CORS 头，且开启 BasicAuth 时浏览器 OPTIONS 预检会被 401 拦截。
+    # 放在最外层后：预检由 CORSMiddleware 直接应答，内层任何响应都会补上 CORS 头。
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=allow_credentials,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     try:
         from pathlib import Path
