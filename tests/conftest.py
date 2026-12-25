@@ -78,10 +78,13 @@ def test_app(tmp_path, monkeypatch):
     test_retention["uploads_max_age_days"] = 0
     test_retention["outputs_max_files"] = 0
     # 白名单固定为最小默认集，避免本机 config.yaml 的宽松白名单（如整盘符）
-    # 泄漏进测试环境，保证安全用例（403/404 语义）在任意机器上封闭可复现
+    # 泄漏进测试环境，保证安全用例（403/404 语义）在任意机器上封闭可复现。
+    # 额外纳入本用例专属 tmp_path：folder_path 用例普遍在 tmp_path 下造素材；
+    # 越界用例请使用 tmp_path 之外的路径（如 tmp_path.parent / "outside_*"）。
     config.setdefault("runtime", {}).setdefault("security", {})["allowed_base_dirs"] = [
         "outputs/",
         "data/uploads/",
+        str(tmp_path),
     ]
 
     test_config_path = str(tmp_path / "config.yaml")
