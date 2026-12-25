@@ -573,35 +573,102 @@ document.addEventListener('DOMContentLoaded', () => {
         stopBatchPoll();
     });
 
-    // 首次使用引导模态框：仅首次访问显示（Canvas v3.1）
-    (function() {
+    // F2 首次引导「跟着做」：分步高亮 上传区 → 参数关键项 → 进度卡，
+    // 每步可跳过，? 键（经快捷帮助面板）可随时重开；保留 #onboardingModal /
+    // #onboardingClose / sv_onboarding_seen_v2 契约以兼容既有 E2E。
+    (function initGuidedOnboarding() {
         var modal = document.getElementById('onboardingModal');
+        var spot = document.getElementById('onboardingSpotlight');
+        var skipBtn = document.getElementById('onboardingSkip');
+        var nextBtn = document.getElementById('onboardingNext');
         var closeBtn = document.getElementById('onboardingClose');
-        var hasSeen = localStorage.getItem('sv_onboarding_seen_v2');
+        var stepsEl = document.getElementById('onboardingSteps');
+        var descEl = document.getElementById('onboardingDesc');
+        var dots = document.querySelectorAll('#onboardingProgress .sv-onb-dot');
+        if (!modal) return;
 
-        if (modal && !hasSeen) {
+        var STEPS = [
+            { target: 'restoreUploadZone', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step1' },
+            { target: 'paramsSidebar', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step2' },
+            { target: 'progressCard', titleKey: 'restore.onboarding_title', descKey: 'restore.onboarding_step3' },
+        ];
+        var step = 0;
+        var active = false;
+
+        function hideSpotlight() {
+            if (spot) SvVisibility.hide(spot);
+            document.querySelectorAll('.sv-onb-highlight').forEach(function (el) {
+                el.classList.remove('sv-onb-highlight');
+            });
+        }
+
+        function paintSpotlight() {
+            var def = STEPS[step];
+            var el = document.getElementById(def.target);
+            if (!spot || !el) { hideSpotlight(); return; }
+            // 目标元素在抽屉/折叠态时先展开，保证聚光可见
+            if (def.target === 'paramsSidebar' && typeof setParamsCollapsed === 'function') {
+                setParamsCollapsed(false);
+            }
+            if (el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            var r = el.getBoundingClientRect();
+            var pad = 6;
+            spot.style.top = Math.max(0, r.top - pad) + 'px';
+            spot.style.left = Math.max(0, r.left - pad) + 'px';
+            spot.style.width = Math.max(0, r.width + pad * 2) + 'px';
+            spot.style.height = Math.max(0, r.height + pad * 2) + 'px';
+            SvVisibility.show(spot, 'block');
+            document.querySelectorAll('.sv-onb-highlight').forEach(function (x) { x.classList.remove('sv-onb-highlight'); });
+            el.classList.add('sv-onb-highlight');
+        }
+
+        function renderStep() {
+            var def = STEPS[step];
+            if (descEl) descEl.textContent = tr(def.descKey);
+            if (stepsEl) {
+                stepsEl.querySelectorAll('.sv-onb-item').forEach(function (li, i) {
+                    li.classList.toggle('is-current', i === step);
+                    li.classList.toggle('is-done', i < step);
+                });
+            }
+            dots.forEach(function (d, i) { d.classList.toggle('is-active', i === step); });
+            if (nextBtn) nextBtn.classList.toggle('sv-hidden', step >= STEPS.length - 1);
+            requestAnimationFrame(paintSpotlight);
+        }
+
+        function closeTour() {
+            active = false;
+            modal.classList.remove('show');
+            hideSpotlight();
+            setTimeout(function () { SvVisibility.hide(modal); }, 300);
+            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) {}
+        }
+
+        function startTour() {
+            step = 0;
+            active = true;
             SvVisibility.show(modal, 'flex');
-            requestAnimationFrame(function() {
-                modal.classList.add('show');
-            });
-            localStorage.setItem('sv_onboarding_seen_v2', '1');
+            requestAnimationFrame(function () { modal.classList.add('show'); renderStep(); });
         }
 
-        if (closeBtn && modal) {
-            closeBtn.addEventListener('click', function() {
-                modal.classList.remove('show');
-                setTimeout(function() { SvVisibility.hide(modal); }, 300);
-            });
+        function nextStep() {
+            if (step < STEPS.length - 1) { step += 1; renderStep(); }
+            else closeTour();
         }
 
-        // 点击遮罩关闭
-        if (modal) {
-            modal.addEventListener('click', function(e) {
-                if (e.target === modal) {
-                    modal.classList.remove('show');
-                    setTimeout(function() { SvVisibility.hide(modal); }, 300);
-                }
-            });
+        if (nextBtn) nextBtn.addEventListener('click', nextStep);
+        if (closeBtn) closeBtn.addEventListener('click', closeTour);
+        if (skipBtn) skipBtn.addEventListener('click', closeTour);
+        if (modal) modal.addEventListener('click', function (e) {
+            if (e.target === modal) closeTour();
+        });
+        window.addEventListener('resize', function () { if (active) paintSpotlight(); });
+        // 暴露给快捷帮助面板的「重开上手引导」按钮
+        window.SeedVR2Onboarding = { start: startTour, close: closeTour };
+
+        if (!localStorage.getItem('sv_onboarding_seen_v2')) {
+            startTour();
+            try { localStorage.setItem('sv_onboarding_seen_v2', '1'); } catch (e) {}
         }
     })();
 
@@ -2764,7 +2831,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const isImage = r.task_type !== 'video';
             const canApply = !!parseRecordParams(r.parameters);
             const thumb = (isImage && r.status === 'completed' && r.output_file)
-                ? `<img src="/api/system/history/${encodeURIComponent(r.id)}/download" alt="" loading="lazy">`
+                ? `<img src="/api/system/history/${encodeURIComponent(r.id)}/thumb" alt="" loading="lazy">`
                 : `<i class="bi ${isImage ? 'bi-image' : 'bi-camera-video'}" aria-hidden="true"></i>`;
             const name = SeedVR2.escapeHtml(SeedVR2.displayFileName(r));
             const statusText = (I['status.' + r.status] || r.status);

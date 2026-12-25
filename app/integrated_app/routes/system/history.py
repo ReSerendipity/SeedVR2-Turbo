@@ -19,6 +19,7 @@ API 端点：
 所属项目：SeedVR2 (SeedVR2 视频/图像修复工具)
 """
 
+import asyncio
 import logging
 import os
 
@@ -233,6 +234,46 @@ async def get_statistics(history_db: HistoryDB = Depends(get_history_db)):
         统计数据字典。
     """
     return await history_db.get_statistics()
+
+
+@router.get("/{record_id}/thumb")
+async def get_history_thumbnail(
+    record_id: int,
+    size: int = 240,
+    history_db: HistoryDB = Depends(get_history_db),
+    config: dict = Depends(get_config),
+):
+    """§8.11 历史记录缩略图端点（避免列表直连原图）。
+
+    按 ``size``（64–512，默认 240）生成/复用缓存缩略图 JPEG，存放在
+    ``data/proxies/thumbs/``（与原始 uploads 清理解耦，按 outputs 保留天数清理）。
+    图片走 Pillow，视频抽首帧走 ffmpeg；生成失败返回 404，由前端回退占位图标。
+
+    API 端点：GET /api/system/history/{record_id}/thumb?size=240
+    """
+    from app.integrated_app.services.input_proxy import ensure_thumbnail
+
+    size = max(64, min(512, size))
+    record = await history_db.get_record(record_id)
+    if not record or not record.output_file:
+        raise HTTPException(status_code=404, detail="记录或产物不存在")
+    src = record.output_file
+    if not await asyncio.to_thread(os.path.isfile, src):
+        raise HTTPException(status_code=404, detail="产物文件不存在")
+
+    allowed_dirs = config.get("runtime", {}).get("security", {}).get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    path_guard = build_default_path_guard(os.getcwd(), allowed_dirs)
+    if not path_guard.is_safe_path(src):
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+
+    thumb = await asyncio.to_thread(ensure_thumbnail, record_id, src, record.task_type, size)
+    if not thumb or not os.path.isfile(thumb):
+        raise HTTPException(status_code=404, detail="缩略图不可用")
+    if not path_guard.is_safe_path(thumb) and not build_default_path_guard(os.getcwd(), ["data/proxies/"]).is_safe_path(
+        thumb
+    ):
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+    return FileResponse(path=thumb, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/{record_id}/download")

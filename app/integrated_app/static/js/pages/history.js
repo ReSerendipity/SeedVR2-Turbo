@@ -143,7 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td><i class="bi ${typeIcon} sv-mr-1"></i>${safeTaskType === 'video' ? tr('history.video') : tr('history.image')}</td>
                         <td class="sv-history-file-cell" title="${safeInputFile}">
                             ${(r.task_type === 'image' && r.status === 'completed' && r.output_file)
-                                ? `<span class="sv-history-card-thumb sv-history-thumb-inline"><img src="/api/system/history/${safeId}/download" alt="" loading="lazy"></span>`
+                                ? `<span class="sv-history-card-thumb sv-history-thumb-inline"><img src="/api/system/history/${safeId}/thumb" alt="" loading="lazy"></span>`
                                 : `<span class="sv-history-card-thumb sv-history-thumb-inline"><i class="bi ${typeIcon}" aria-hidden="true"></i></span>`}
                             <span class="sv-history-file-name">${fileName}</span>
                         </td>
@@ -196,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         : '';
 
                     const thumbHtml = (r.task_type === 'image' && r.status === 'completed' && r.output_file)
-                        ? `<div class="sv-history-card-thumb"><img src="/api/system/history/${safeId}/download" alt="${fileName}" loading="lazy"></div>`
+                        ? `<div class="sv-history-card-thumb"><img src="/api/system/history/${safeId}/thumb" alt="${fileName}" loading="lazy"></div>`
                         : `<div class="sv-history-card-thumb"><i class="bi ${typeIcon}"></i></div>`;
 
                     return `

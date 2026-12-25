@@ -6605,6 +6605,13 @@
     align-items: center;
     gap: 10px;
     flex: none;
+    /* §6 系统缩放（125%/150%/200%）：CSS zoom 不改变媒体查询视口宽度，
+       桌面规则下工具条可用宽度被压缩；允许内部横向滚动兜底，避免溢出视口/页面。 */
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
     padding: 8px 12px;
     background: var(--sv-surface-1);
     border: 1px solid var(--sv-border);
@@ -6612,6 +6619,7 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
     min-height: 50px;
 }
+.sv2-toolbar::-webkit-scrollbar { display: none; }
 .sv2-badge {
     display: inline-flex;
     align-items: center;
@@ -8528,3 +8536,25 @@ a,
 .sv-task-item-meta { font-size: 11px; color: var(--sv-text-muted, #888); }
 .sv-task-item-bar { height: 5px; border-radius: 3px; background: var(--sv-border-light, #eee); overflow: hidden; }
 .sv-task-item-bar > span { display: block; height: 100%; background: var(--sv-primary, #5e7d5a); }
+
+/* ===== F2 首次引导「跟着做」：分步聚光 + 进度点 + 跳过/下一步 ===== */
+.sv-onb-progress { display: flex; gap: 6px; justify-content: center; margin-bottom: 14px; }
+.sv-onb-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--sv-border, #ccc); transition: background var(--sv-duration-normal, 250ms);
+}
+.sv-onb-dot.is-active { background: var(--sv-primary, #94b88f); width: 22px; border-radius: 4px; }
+.sv-onb-item.is-current { background: var(--sv-primary-soft, transparent); border-radius: 6px; }
+.sv-onb-item.is-done { opacity: .55; }
+.sv-onb-item.is-done .sv-onb-num { background: var(--sv-success, #94b88f); }
+.sv-onb-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.sv-onb-skip, .sv-onb-next { min-height: 38px; }
+.sv-onb-spotlight {
+    position: fixed; z-index: 9001; pointer-events: none;
+    border: 2px solid var(--sv-primary, #94b88f); border-radius: 8px;
+    box-shadow: 0 0 0 4px var(--sv-primary-dim, rgba(148,184,143,.18)), 0 0 24px rgba(148,184,143,.35);
+    transition: top var(--sv-duration-normal, 250ms), left var(--sv-duration-normal, 250ms),
+                width var(--sv-duration-normal, 250ms), height var(--sv-duration-normal, 250ms);
+}
+.sv-onb-highlight { position: relative; z-index: 9001; }
+.sv-shortcut-onb { margin-top: 14px; text-align: center; }

@@ -429,7 +429,10 @@
     "adv_desc_dit": "Quand modifier : modèle, précision et block swap se règlent ici. Passez en FP8 ou augmentez block swap pour plus de qualité ou peu de VRAM ; sinon gardez les valeurs recommandées.",
     "adv_desc_vae": "Quand modifier : encodage/décodage VAE et taille de tuile. Réduisez la tuile en cas d’OOM sur de grandes images HD ; augmentez-la avec assez de VRAM pour limiter les raccords et accélérer.",
     "adv_desc_upscaler": "Quand modifier : méthode d’agrandissement et taille maximale de sortie. Ajustez ici le comportement d’agrandissement ; gardez une limite max resolution avec peu de VRAM pour éviter des tenseurs intermédiaires trop volumineux.",
-    "gpu_help_msg": "1) Vérifiez qu’un GPU NVIDIA dédié est installé. 2) Installez/mettez à jour le pilote Game Ready ou Studio depuis nvidia.com puis redémarrez le PC. 3) Quand nvidia-smi détecte le GPU, relancez le service ou cliquez sur Réessayer."
+    "gpu_help_msg": "1) Vérifiez qu’un GPU NVIDIA dédié est installé. 2) Installez/mettez à jour le pilote Game Ready ou Studio depuis nvidia.com puis redémarrez le PC. 3) Quand nvidia-smi détecte le GPU, relancez le service ou cliquez sur Réessayer.",
+    "onboarding_skip": "Passer le guide",
+    "onboarding_next": "Étape suivante",
+    "onboarding_restart": "Relancer le guide"
   },
   "history": {
     "title": "Historique",

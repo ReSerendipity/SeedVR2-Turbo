@@ -429,7 +429,10 @@
     "adv_desc_dit": "調整の目安：モデル・精度・ブロック交換はここで変更します。高画質化やVRAM不足時はFP8化やblock swap拡大を検討し、それ以外は推奨既定値を維持します。",
     "adv_desc_vae": "調整の目安：VAEエンコード/デコードとタイルサイズ。高解像度の大きな画像でOOMする場合はタイルを縮小し、VRAMに余裕があれば拡大して継ぎ目と処理時間を削減します。",
     "adv_desc_upscaler": "調整の目安：拡大方式と最大出力サイズ。拡大挙動を変えたい時に調整します。VRAMが厳しい場合は中間テンソルの肥大を防ぐためmax resolution上限を維持してください。",
-    "gpu_help_msg": "① NVIDIA製独立GPUが搭載されているか確認します。② NVIDIA公式サイトから最新のGame Ready / Studioドライバーを導入してPCを再起動します。③ nvidia-smiでGPUが認識されることを確認後、本サービスを再起動するか「再検出」をクリックします。"
+    "gpu_help_msg": "① NVIDIA製独立GPUが搭載されているか確認します。② NVIDIA公式サイトから最新のGame Ready / Studioドライバーを導入してPCを再起動します。③ nvidia-smiでGPUが認識されることを確認後、本サービスを再起動するか「再検出」をクリックします。",
+    "onboarding_skip": "ガイドをスキップ",
+    "onboarding_next": "次へ",
+    "onboarding_restart": "ガイドを再開"
   },
   "history": {
     "title": "履歴",

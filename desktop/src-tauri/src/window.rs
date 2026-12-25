@@ -142,7 +142,10 @@ pub fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             tauri::WebviewUrl::App("index.html".into()),
         )
         .title(IDLE_TITLE)
-        .min_inner_size(1024.0, 768.0)
+        // F11 定档：抽屉断点为 `@media (max-width: 1100px)`（≤1100 收成抽屉），
+        // 壳最小内宽取 1101（>1100）保证桌面壳内始终是常驻侧栏，不进抽屉模式；
+        // 与 Web 端 4 档断点（≤768 / 769–1100 / ≥1101 / ≥1600）的桌面档对齐。
+        .min_inner_size(1101.0, 768.0)
         .resizable(true)
         // 原生标题栏（2026-10-31 定案）：此前用 decorations(false) + 前端自绘标题栏，
         // 但自绘条被各页面自己的导航栏盖住（绘制层级随页面 CSS 漂移），三个窗口

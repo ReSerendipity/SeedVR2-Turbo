@@ -135,6 +135,92 @@ def ensure_input_proxy(task_id: str, input_path: str, media_type: str) -> str | 
     return str(dst)
 
 
+def thumbnails_dir() -> Path:
+    """历史记录缩略图缓存目录（data/proxies/thumbs/），与原始 uploads 清理解耦。"""
+    return proxies_dir() / "thumbs"
+
+
+def ensure_thumbnail(record_id: int, src: str, task_type: str, size: int = 240) -> str | None:
+    """生成或复用历史记录缩略图 JPEG（按源文件 mtime 失效缓存）。
+
+    Args:
+        record_id: 历史记录 ID（用于缓存命名）。
+        src: 产物文件路径。
+        task_type: "image" 或 "video"。
+        size: 缩略图最长边（像素，调用方已钳位 64–512）。
+
+    Returns:
+        缩略图路径；失败返回 None（前端回退占位图标）。
+    """
+    if not src or not os.path.isfile(src):
+        return None
+    root = thumbnails_dir()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.debug("创建缩略图目录失败: %s", e)
+        return None
+    dst = root / f"{record_id}_{size}.jpg"
+    try:
+        src_mtime = os.path.getmtime(src)
+        if dst.is_file() and dst.stat().st_mtime >= src_mtime and dst.stat().st_size > 0:
+            return str(dst)
+    except OSError:
+        return None
+
+    if task_type == "video":
+        ok = _extract_video_thumbnail(src, dst, size)
+    else:
+        ok = _make_image_thumbnail(src, dst, size)
+    if not ok:
+        dst.unlink(missing_ok=True)
+        return None
+    return str(dst)
+
+
+def _make_image_thumbnail(src: str, dst: Path, size: int) -> bool:
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(src) as raw:
+            im = ImageOps.exif_transpose(raw)
+            im.thumbnail((size, size))
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            im.save(dst, format="JPEG", quality=78, optimize=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.debug("生成历史缩略图失败: %s", e)
+        return False
+
+
+def _extract_video_thumbnail(src: str, dst: Path, size: int) -> bool:
+    from app.integrated_app.video_processor import FFmpegWrapper
+
+    ffmpeg = FFmpegWrapper().ffmpeg_path
+    if not ffmpeg:
+        return False
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        src,
+        "-frames:v",
+        "1",
+        "-vf",
+        f"scale='min({size},iw)':-2",
+        "-q:v",
+        "4",
+        str(dst),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_PROXY_TIMEOUT_SEC, check=False)
+        return proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.debug("抽取视频首帧缩略图失败: %s", e)
+        return False
+
+
 def cleanup_expired_proxies(max_age_days: int) -> tuple[int, int]:
     """按保留天数清理过期代理文件（与原始 uploads 7 天清理解耦）。
 
@@ -146,7 +232,7 @@ def cleanup_expired_proxies(max_age_days: int) -> tuple[int, int]:
         return 0, 0
     cutoff = time.time() - max_age_days * 86400
     removed, freed = 0, 0
-    for entry in root.iterdir():
+    for entry in root.rglob("*"):
         if not entry.is_file():
             continue
         try:
