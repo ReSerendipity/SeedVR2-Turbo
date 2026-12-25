@@ -92,7 +92,8 @@ async def run_task_with_state(
             except OSError:
                 output_size = 0
             # MLOps P-2：输出侧轻量质量信号（best-effort，失败不影响主流程）
-            output_mean_luma = compute_output_mean_luma(result.output_path or "")
+            # P2-9：解码输出图计算亮度是同步 CPU/IO 操作，移入线程避免阻塞事件循环
+            output_mean_luma = await asyncio.to_thread(compute_output_mean_luma, result.output_path or "")
             # P2-1: VRAM 峰值落库（引擎 metadata.vram_peak_mb）
             vram_peak_mb = float((getattr(result, "metadata", None) or {}).get("vram_peak_mb") or 0.0)
             await task_state_store.update(

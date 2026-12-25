@@ -193,7 +193,7 @@ async def process_batch_background(
                     task_item["output_path"] = fp.get("output_path", "")
                     results.append(task_item)
                     # P1-7：逐文件即时落库，崩溃/重启不再丢失已完成文件的账目
-                    skip_geometry = _probe_media_geometry(media_path, media_type)
+                    skip_geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
                     await history_db.add_record(
                         HistoryRecord(
                             task_type=media_type,
@@ -212,7 +212,7 @@ async def process_batch_background(
 
         if task_queue.is_cancelled(batch_id):
             for remaining in media_files[i:]:
-                cancel_geometry = _probe_media_geometry(remaining, media_type)
+                cancel_geometry = await asyncio.to_thread(_probe_media_geometry, remaining, media_type)
                 await history_db.add_record(
                     HistoryRecord(
                         task_type=media_type,
@@ -395,7 +395,7 @@ async def process_batch_background(
                     except OSError:
                         output_size = 0
                     # MLOps P-2：输出侧轻量质量信号（视频产出由 helper 判扩展名后返回 None）
-                    output_mean_luma = compute_output_mean_luma(result.output_path or "")
+                    output_mean_luma = await asyncio.to_thread(compute_output_mean_luma, result.output_path or "")
                     task_item["output_size_bytes"] = output_size
                     task_item["vram_peak_mb"] = float(
                         (getattr(result, "metadata", None) or {}).get("vram_peak_mb") or 0.0
@@ -569,7 +569,7 @@ async def process_batch_background(
         # 进程级缓存；置于降级合并之后，避免被覆盖）
         batch_parameters_json = apply_ffmpeg_lineage(batch_parameters_json, media_type)
         # 输入分布台账（评估 P2-4a）：批量主路径每文件探测一次宽高/时长；失败留 0
-        geometry = _probe_media_geometry(media_path, media_type)
+        geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
         await history_db.add_record(
             HistoryRecord(
                 task_type=media_type,

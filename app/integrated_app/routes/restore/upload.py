@@ -15,6 +15,7 @@ API 端点：
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -191,20 +192,10 @@ async def upload_and_restore(
     # 以该键作为 task_id：同键重复提交不会创建重复任务，而是返回既有任务状态
     client_key = _resolve_idempotency_key(request, idempotency_key)
     if client_key is not None:
-        existing_task = await history_db.get_task(client_key)
-        if existing_task is not None:
-            existing_record = await history_db.get_record(existing_task.record_id)
-            logger.info(f"幂等命中：task_id={client_key} 已存在（status={existing_task.status}），未重复创建")
-            return respond_success(
-                {
-                    "task_id": client_key,
-                    "record_id": existing_task.record_id,
-                    "task_type": (existing_record.task_type if existing_record else "unknown"),
-                    "status": existing_task.status,
-                    "duplicate": True,
-                    "message": "幂等命中：同键任务已存在，未重复创建",
-                }
-            )
+        dup = await common.lookup_existing_task(client_key, history_db)
+        if dup is not None:
+            logger.info(f"幂等命中：task_id={client_key} 已存在（status={dup['status']}），未重复创建")
+            return respond_success(dup)
 
     # OOM 熔断检查（P2-12）：连续 OOM 达到阈值后拒绝新任务，避免队列白烧 GPU。
     # 先于 GPU 能力检查：熔断是全局安全状态，无 GPU 环境（CI）也应观测到该语义
@@ -339,8 +330,13 @@ async def upload_and_restore(
     # 当 double_res=True 且输入是图片时，忽略任何客户端传入的分辨率，
     # 用 Pillow 重新读取真实宽高并按 short_edge × 2 覆写 raw_params.resolution。
     # 输入非图片或解析失败时 fail-safe 保留原数值，不抛异常打断任务。
-    common.enforce_double_resolution_if_enabled(
-        raw_params, detected_type, input_path, common.resolve_max_output_side(config)
+    # P2-9：视频宽高探测走 ffprobe（子进程，超时 60s），移入线程避免阻塞事件循环
+    await asyncio.to_thread(
+        common.enforce_double_resolution_if_enabled,
+        raw_params,
+        detected_type,
+        input_path,
+        common.resolve_max_output_side(config),
     )
 
     # ============== 磁盘空间预检（成本治理 P0-1） ==============
@@ -403,7 +399,8 @@ async def upload_and_restore(
     # 幂等键通过格式校验后作为 task_id 使用（客户端可据此实现提交去重）
     task_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
     # 输入分布台账（评估 P2-4a）：探测宽高/时长写入历史记录；探测失败返回 None → 保持 0
-    geometry = _probe_media_geometry(input_path, task_type)
+    # P2-9：视频几何探测（ffprobe 子进程，超时 60s）移入线程，避免阻塞事件循环
+    geometry = await asyncio.to_thread(_probe_media_geometry, input_path, task_type)
     record = HistoryRecord(
         task_type=task_type,
         input_file=input_path,
@@ -416,7 +413,17 @@ async def upload_and_restore(
         input_duration_sec=geometry[2] if geometry else 0.0,
     )
     record_id = await history_db.add_record(record)
-    await common.create_task_state(task_id, record_id, history_db, task_type=task_type)
+    try:
+        await common.create_task_state(task_id, record_id, history_db, task_type=task_type)
+    except Exception as create_err:  # noqa: BLE001 — P2-13：并发同键竞态回退为幂等命中
+        dup = await common.lookup_existing_task(task_id, history_db) if client_key is not None else None
+        if dup is None:
+            raise
+        # 竞态失败方：回滚刚写入的 history 记录，返回先到者创建的任务（不再 500）
+        with contextlib.suppress(Exception):
+            await history_db.delete_record(record_id, soft=False)
+        logger.info(f"幂等并发命中：task_id={client_key} 已由并发请求创建，返回既有任务（{create_err}）")
+        return respond_success(dup)
     # B19：尽力生成「修复前」低码率代理（与原始上传 7 天清理解耦），供前后对比长期可用；
     # 失败不影响任务提交，/input 端点在代理缺失时回退原始文件。
     try:

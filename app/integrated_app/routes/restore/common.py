@@ -154,6 +154,30 @@ def collect_media_files_in_folder(
     return media, False
 
 
+async def lookup_existing_task(task_id: str, history_db) -> dict | None:
+    """按 task_id 回查既有任务并构造幂等命中响应数据；不存在返回 None。
+
+    Args:
+        task_id: 幂等键 / 任务 ID。
+        history_db: 历史数据库实例。
+
+    Returns:
+        dict | None: ``{task_id, record_id, task_type, status, duplicate, message}``。
+    """
+    existing_task = await history_db.get_task(task_id)
+    if existing_task is None:
+        return None
+    existing_record = await history_db.get_record(existing_task.record_id)
+    return {
+        "task_id": task_id,
+        "record_id": existing_task.record_id,
+        "task_type": (existing_record.task_type if existing_record else "unknown"),
+        "status": existing_task.status,
+        "duplicate": True,
+        "message": "幂等命中：同键任务已存在，未重复创建",
+    }
+
+
 async def ensure_model_loaded(model_manager, dit_model: str = "") -> None:
     """模型未就绪时自动加载（幂等），加载完成后再执行修复。
 

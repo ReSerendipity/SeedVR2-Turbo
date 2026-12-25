@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import sqlite3
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -260,31 +259,25 @@ class HistoryRecordsMixin:
         )
         return self._row_to_record(row) if row else None
 
-    async def distinct_output_dirs(self, limit: int = 50, scan_window: int = 1000) -> list[str]:
-        """最近任务输出去重父目录（水位清理范围，成本治理 P1-1）。
+    async def distinct_output_files(self, limit: int = 500) -> list[str]:
+        """最近任务登记的输出文件路径（水位清理候选集，P2-16）。
 
-        默认输出模板（如 ``{input_dir}/restored/``）会把成品写到 outputs/
-        之外，时间清理覆盖不到；水位清理以本方法返回的目录为清理范围。
+        默认输出模板（如 ``{input_dir}/restored/``）会把成品写到 outputs/ 之外，
+        时间清理覆盖不到；水位清理以本方法返回的**登记产物文件**为候选集——
+        只删这些文件本身，不再按父目录递归（避免误删同目录下的用户原始素材）。
 
         Args:
-            limit: 返回目录数上限。
-            scan_window: 扫描最近多少条带输出路径的记录。
+            limit: 返回文件数上限（新记录优先）。
 
         Returns:
-            去重后的输出文件父目录列表（新记录优先，最多 limit 个）。
+            去重后的输出文件路径列表（最新记录优先，最多 limit 个）。
         """
         rows = await self._fetch_all(
-            "SELECT output_file FROM history WHERE output_file != '' ORDER BY id DESC LIMIT ?",
-            (int(scan_window),),
+            "SELECT output_file, MAX(id) AS max_id FROM history WHERE output_file != '' "
+            "GROUP BY output_file ORDER BY max_id DESC LIMIT ?",
+            (int(limit),),
         )
-        dirs: list[str] = []
-        for row in rows:
-            parent = os.path.dirname(row["output_file"])
-            if parent and parent not in dirs:
-                dirs.append(parent)
-                if len(dirs) >= limit:
-                    break
-        return dirs
+        return [row["output_file"] for row in rows if row["output_file"]]
 
     async def delete_record(self, record_id: int, soft: bool = True) -> bool:
         """删除记录。
