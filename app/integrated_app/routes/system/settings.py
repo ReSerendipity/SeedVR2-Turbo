@@ -41,6 +41,7 @@ from app.integrated_app.i18n import I18n
 from app.integrated_app.model_manager import ModelManager
 from app.integrated_app.security.audit import audit_event
 from app.integrated_app.security.path_guard import PathGuard, build_default_path_guard
+from app.integrated_app.utils.response import respond_error
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/system", tags=["设置"])
@@ -276,6 +277,81 @@ async def get_settings(config: dict = Depends(get_config)):
     )
 
 
+_ALLOWED_PRECISIONS = frozenset({"fp16", "fp8", "mxfp8", "int8_convrot", "nvfp4"})
+_RESOLUTION_RANGE = (16, 16384)
+_MAX_ALLOWED_BASE_DIRS = 32
+
+
+def _validate_settings_update(settings: SettingsUpdateRequest, config: dict) -> None:
+    """写入前校验设置字段（P2-11），非法输入抛 400 而非原样落盘。
+
+    重点收紧安全敏感键 ``allowed_base_dirs``：它直接决定 PathGuard 白名单，
+    历史实现可写入盘符根（如 ``C:/``）把白名单退化为全盘放行。
+
+    Args:
+        settings: 待写入的设置请求。
+        config: 当前应用配置（用于校验模型尺寸是否已配置）。
+
+    Raises:
+        HTTPException: 400，字段取值非法。
+    """
+    if settings.default_model_size is not None:
+        models = (config.get("model", {}) or {}).get("models", {}) or {}
+        if models and settings.default_model_size not in models:
+            raise HTTPException(
+                status_code=400,
+                detail=f"未知的模型尺寸: {settings.default_model_size}（可选: {', '.join(models)}）",
+            )
+    if settings.default_precision is not None and settings.default_precision not in _ALLOWED_PRECISIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"未知的精度: {settings.default_precision}（可选: {', '.join(sorted(_ALLOWED_PRECISIONS))}）",
+        )
+    for field_name in ("default_resolution_h", "default_resolution_w"):
+        value = getattr(settings, field_name)
+        if value is not None and not (_RESOLUTION_RANGE[0] <= value <= _RESOLUTION_RANGE[1]):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field_name} 需在 {_RESOLUTION_RANGE[0]}~{_RESOLUTION_RANGE[1]} 之间，收到 {value}",
+            )
+    if settings.seed is not None and not (-1 <= settings.seed <= 2**32 - 1):
+        raise HTTPException(status_code=400, detail="seed 需在 -1 ~ 4294967295 之间")
+    if settings.allowed_base_dirs is not None:
+        if len(settings.allowed_base_dirs) > _MAX_ALLOWED_BASE_DIRS:
+            raise HTTPException(status_code=400, detail=f"allowed_base_dirs 最多 {_MAX_ALLOWED_BASE_DIRS} 项")
+        for raw_dir in settings.allowed_base_dirs:
+            if not isinstance(raw_dir, str) or not raw_dir.strip() or "\x00" in raw_dir:
+                raise HTTPException(status_code=400, detail="allowed_base_dirs 含非法条目")
+            try:
+                resolved = Path(raw_dir).resolve()
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"allowed_base_dirs 条目无法解析: {raw_dir}") from exc
+            if resolved.parent == resolved:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"allowed_base_dirs 不允许包含根目录（会使白名单失效）: {raw_dir}",
+                )
+
+
+def _model_route_error(code: str, action: str, exc: Exception):
+    """模型路由统一错误响应（P2-10/P2-11）：统一信封 + 已知业务异常透传、未知异常不回显。
+
+    Args:
+        code: 业务错误码。
+        action: 动作描述（如「模型加载」）。
+        exc: 捕获到的异常。
+
+    Returns:
+        JSONResponse: ``{success:false, error:{code,message,detail}}``，状态码 500。
+    """
+    if isinstance(exc, (ValueError, FileNotFoundError, MemoryError, RuntimeError)):
+        # 这些异常由 ModelManager 主动抛出，消息本身面向用户（缺失权重指引等）
+        message = str(exc) or f"{action}失败"
+    else:
+        message = f"{action}失败，请查看服务端日志"
+    return respond_error(code=code, message=message, status=500)
+
+
 @router.post("/settings")
 async def update_settings(
     request: Request,
@@ -305,6 +381,9 @@ async def update_settings(
     Returns:
         JSONResponse 确认更新成功。
     """
+    # P2-11：写入前校验（allowed_base_dirs 禁根目录、精度/模型/分辨率范围）
+    _validate_settings_update(settings, config)
+
     changed_keys: list[str] = []
     if settings.default_model_size is not None:
         config.setdefault("model", {})["default_size"] = settings.default_model_size
@@ -388,10 +467,7 @@ async def load_model(
         return JSONResponse(result)
     except Exception as e:
         logger.error(f"模型加载失败: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={"error": str(e)},
-        )
+        return _model_route_error("MODEL_LOAD_FAILED", "模型加载", e)
 
 
 @router.post("/model/unload")
@@ -418,10 +494,7 @@ async def unload_model(model_manager: ModelManager = Depends(get_model_manager))
         return JSONResponse(result)
     except Exception as e:
         logger.error(f"模型卸载失败: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={"error": str(e)},
-        )
+        return _model_route_error("MODEL_UNLOAD_FAILED", "模型卸载", e)
 
 
 @router.post("/model/switch")
@@ -452,10 +525,7 @@ async def switch_model(
         return JSONResponse(result)
     except Exception as e:
         logger.error(f"模型切换失败: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={"error": str(e)},
-        )
+        return _model_route_error("MODEL_SWITCH_FAILED", "模型切换", e)
 
 
 @router.get("/model/status")

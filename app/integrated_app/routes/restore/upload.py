@@ -239,9 +239,6 @@ async def upload_and_restore(
             detail="SeedVR2 需要 GPU 推理（支持 NVIDIA CUDA / AMD ROCm / Apple Silicon MPS），当前未检测到可用 GPU。请安装对应 GPU 与 PyTorch 后端。",
         )
 
-    # 自动加载模型：未加载（或尺寸不符）时先加载再修复，避免用户手动预加载
-    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
-
     input_path: str
     detected_type: str | None = None
     # P1-1：源文件内容哈希（内容寻址血缘），上传分支用已读入内存的字节，folder 分支落盘计算
@@ -356,6 +353,10 @@ async def upload_and_restore(
 
     # 产物名：上传取用户原始名（扩展名由引擎按目标格式覆写），本地文件夹路径留空由引擎按输入名推
     desired_output_name = build_output_name(upload_original_name, "") if upload_original_name else None
+
+    # P2-19：模型自动加载放在输入校验/磁盘预检之后——避免一个非法上传（坏魔数/超限/
+    # 路径越界）也触发一次耗时数十秒的模型加载（资源放大面）
+    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     task_type = raw_params.task_type
     if task_type == "auto":

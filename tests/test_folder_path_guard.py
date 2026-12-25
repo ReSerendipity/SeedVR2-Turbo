@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from app.integrated_app.routes.restore import common
-from tests.conftest import csrf_post
+from tests.conftest import allow_tmp_in_whitelist, csrf_post
 
 
 class TestAssertAllowedLocalPath:
@@ -132,6 +132,7 @@ class TestFolderPathGuardRoutes:
     def test_upload_folder_inside_whitelist_passes_guard(self, test_app, tmp_path, monkeypatch):
         """白名单内的空目录：过守卫后应报「未找到图片或视频」400，而不是 403。"""
         self._bypass_gpu(monkeypatch)
+        allow_tmp_in_whitelist(test_app, tmp_path)
         empty = tmp_path / "empty_folder"
         empty.mkdir()
         resp = csrf_post(test_app, "/api/restore/", data={"folder_path": str(empty)})
@@ -140,6 +141,7 @@ class TestFolderPathGuardRoutes:
 
     def test_batch_folder_inside_whitelist_passes_guard(self, test_app, tmp_path, monkeypatch):
         self._bypass_gpu(monkeypatch)
+        allow_tmp_in_whitelist(test_app, tmp_path)
         empty = tmp_path / "empty_folder_batch"
         empty.mkdir()
         resp = csrf_post(test_app, "/api/restore/batch", data={"folder_path": str(empty)})
