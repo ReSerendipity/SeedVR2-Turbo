@@ -156,9 +156,18 @@ async def run_task_with_state(
             logger.error(f"任务失败: {task_id}, 错误: {result.error}")
 
     except asyncio.CancelledError:
-        await task_state_store.update(task_id, history_db, status="cancelled", error_message="用户取消")
-        await history_db.update_record(record_id, status="cancelled", error_message="用户取消")
-        logger.info(f"任务已取消: {task_id}")
+        # P0-3：超时与用户取消都表现为 CancelledError（worker 先打 _timed_out_ids 标记），
+        # 必须区分记账：超时记 failed + 超时原因，用户取消才记 cancelled/用户取消
+        if getattr(task_queue, "is_timed_out", lambda _tid: False)(task_id):
+            timeout_s = getattr(task_queue, "task_timeout_seconds", 0)
+            timeout_msg = f"任务执行超时（超过 {timeout_s}s），已强制终止"
+            await task_state_store.update(task_id, history_db, status="failed", error_message=timeout_msg)
+            await history_db.update_record(record_id, status="failed", error_message=timeout_msg)
+            logger.error(f"任务超时终止: {task_id}（{timeout_msg}）")
+        else:
+            await task_state_store.update(task_id, history_db, status="cancelled", error_message="用户取消")
+            await history_db.update_record(record_id, status="cancelled", error_message="用户取消")
+            logger.info(f"任务已取消: {task_id}")
         raise
     except Exception as e:
         logger.error(f"任务异常: {task_id}, {e}")
