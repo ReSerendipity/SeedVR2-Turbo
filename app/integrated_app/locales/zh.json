@@ -429,7 +429,10 @@
     "adv_desc_dit": "何时调整：模型、精度与分块交换在此改。追求画质或显存不足时切 FP8 / 增大 block swap；其余情况保持推荐默认。",
     "adv_desc_vae": "何时调整：VAE 编解码与分块大小。大图高分辨率 OOM 时调小 tile；显存充裕时可增大 tile 减少接缝并提速。",
     "adv_desc_upscaler": "何时调整：放大策略与输出尺寸上限。需要改放大行为时调整；显存受限时保留 max resolution 上限防止中间张量过大。",
-    "gpu_help_msg": "① 确认机器配备 NVIDIA 独立显卡；② 前往 NVIDIA 官网安装/更新 Game Ready 或 Studio 驱动并重启电脑；③ 终端运行 nvidia-smi 能识别显卡后，重启本服务或点击「重新检测」。"
+    "gpu_help_msg": "① 确认机器配备 NVIDIA 独立显卡；② 前往 NVIDIA 官网安装/更新 Game Ready 或 Studio 驱动并重启电脑；③ 终端运行 nvidia-smi 能识别显卡后，重启本服务或点击「重新检测」。",
+    "onboarding_skip": "跳过引导",
+    "onboarding_next": "下一步",
+    "onboarding_restart": "重开上手引导"
   },
   "history": {
     "title": "历史记录",

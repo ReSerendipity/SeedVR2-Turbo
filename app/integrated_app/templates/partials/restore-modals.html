@@ -25,12 +25,16 @@
     </div>
 </div>
 
-<!-- 首次引导模态框 -->
+<!-- 首次引导（F2 升级 · 跟着做）：分步高亮上传区 → 参数关键项 → 进度卡，可跳过 / ? 键重开；
+     保留 #onboardingModal / #onboardingClose / sv_onboarding_seen_v2 契约以兼容既有 E2E -->
 <div class="sv-modal-overlay sv-hidden" id="onboardingModal">
-    <div class="sv-modal sv-onb-modal">
-        <h2 class="sv-onb-title">{{ t('restore.onboarding_title') }}</h2>
-        <p class="sv-onb-desc">{{ t('restore.onboarding_desc') }}</p>
-        <ul class="sv-onb-list">
+    <div class="sv-modal sv-onb-modal" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle">
+        <div class="sv-onb-progress" id="onboardingProgress" aria-hidden="true">
+            <span class="sv-onb-dot is-active"></span><span class="sv-onb-dot"></span><span class="sv-onb-dot"></span>
+        </div>
+        <h2 class="sv-onb-title" id="onboardingTitle">{{ t('restore.onboarding_title') }}</h2>
+        <p class="sv-onb-desc" id="onboardingDesc">{{ t('restore.onboarding_desc') }}</p>
+        <ul class="sv-onb-list" id="onboardingSteps">
             <li class="sv-onb-item">
                 <span class="sv-onb-num">1</span>
                 <span>{{ t('restore.onboarding_step1') }}</span>
@@ -46,12 +50,19 @@
         </ul>
         <div class="sv-onb-shortcut">{{ t('restore.onboarding_shortcut') }}</div>
         <div class="sv-onb-actions">
+            <button id="onboardingSkip" type="button" class="sv-btn sv-btn-outline sv-onb-skip">
+                {{ t('restore.onboarding_skip') }}
+            </button>
+            <button id="onboardingNext" type="button" class="sv-btn sv-btn-outline sv-onb-next sv-hidden">
+                {{ t('restore.onboarding_next') }}
+            </button>
             <button id="onboardingClose" type="button" class="sv-btn sv-btn-primary sv-onb-close">
                 {{ t('restore.onboarding_ack', default='知道了，开始使用') }}
             </button>
         </div>
     </div>
 </div>
+<div class="sv-onb-spotlight sv-hidden" id="onboardingSpotlight" aria-hidden="true"></div>
 
 <!-- P1-1 首次使用协议确认（合规整改 2026-09-15；必须勾选后关闭，无遮罩关闭）。
      文案走 i18n 键（评估 R1/E20 整改 2026-11-06）；<b> 与 <a> 锚点留在模板（词表值不含 HTML）。 -->

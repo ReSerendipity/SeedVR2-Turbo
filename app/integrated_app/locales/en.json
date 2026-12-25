@@ -429,7 +429,10 @@
     "adv_desc_dit": "When to change: model, precision and block swap live here. Switch to FP8 or raise block swap for higher quality or tight VRAM; keep recommended defaults otherwise.",
     "adv_desc_vae": "When to change: VAE encode/decode and tile size. Lower tile size on OOM with large high-res inputs; raise it when VRAM allows to reduce seams and speed up.",
     "adv_desc_upscaler": "When to change: upscale strategy and max output size. Adjust here when changing upscale behavior; keep max resolution capped on tight VRAM to avoid oversized intermediate tensors.",
-    "gpu_help_msg": "1) Confirm an NVIDIA discrete GPU is installed. 2) Install/update the Game Ready or Studio driver from nvidia.com and reboot. 3) Once nvidia-smi lists the GPU, restart this service or click Retry."
+    "gpu_help_msg": "1) Confirm an NVIDIA discrete GPU is installed. 2) Install/update the Game Ready or Studio driver from nvidia.com and reboot. 3) Once nvidia-smi lists the GPU, restart this service or click Retry.",
+    "onboarding_skip": "Skip tour",
+    "onboarding_next": "Next step",
+    "onboarding_restart": "Restart guided tour"
   },
   "history": {
     "title": "History",

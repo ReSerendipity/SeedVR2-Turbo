@@ -87,7 +87,12 @@
                         '<div class="sv-shortcut-row"><dt><kbd>' + escapeHtml(keys) + '</kbd></dt><dd>' +
                         escapeHtml(label) + '</dd></div>'
                     ).join('') +
-                    '</dl></div></div>';
+                    '</dl>' +
+                    (typeof window.SeedVR2Onboarding === 'object' && window.SeedVR2Onboarding
+                        ? '<div class="sv-shortcut-onb"><button type="button" class="sv-btn sv-btn-outline sv-btn-sm" data-restart-onboarding>' +
+                          escapeHtml(t('restore.onboarding_restart')) + '</button></div>'
+                        : '') +
+                    '</div></div>';
                 document.body.appendChild(overlay);
                 const modal = overlay.querySelector('.sv-modal');
                 trapFocus(modal);
@@ -99,6 +104,12 @@
                 };
                 overlay.querySelectorAll('[data-shortcut-close]').forEach((btn) => {
                     btn.addEventListener('click', close, { signal: controller.signal });
+                });
+                overlay.querySelectorAll('[data-restart-onboarding]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        close();
+                        if (window.SeedVR2Onboarding) window.SeedVR2Onboarding.start();
+                    }, { signal: controller.signal });
                 });
                 overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); }, { signal: controller.signal });
                 document.addEventListener('keydown', (e) => {

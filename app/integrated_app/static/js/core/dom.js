@@ -125,6 +125,56 @@
         layer.style.backgroundPosition = `${lensW / 2 - nx * dispScale}px ${lensH / 2 - ny * dispScale}px`;
     }
 
+    /**
+     * @function decodeScaledUrl
+     * @description §8.13 大图解码优化：用 createImageBitmap 在解码期直接降采样，
+     * 避免 8K 原图在放大镜 background-image 中反复全分辨率解码导致主线程卡顿与内存峰值。
+     *
+     * 仅当源图自然尺寸超过 `threshold` 时生成预缩放 blob URL；不支持 createImageBitmap
+     * 或任意步骤失败时回退原 URL（永不阻塞对比交互）。调用方负责在销毁时 revoke 返回的 URL。
+     *
+     * @param {string} src - 图片 URL
+     * @param {number} natW - 自然宽度
+     * @param {number} natH - 自然高度
+     * @param {number} [maxSide=2048] - 预缩放最长边
+     * @param {number} [threshold=4096] - 触发阈值（自然宽或高超过它才处理）
+     * @returns {Promise<{url: string, width: number, height: number, scaled: boolean}>}
+     */
+    async function decodeScaledUrl(src, natW, natH, maxSide = 2048, threshold = 4096) {
+        if (!src || typeof createImageBitmap !== 'function' || !natW || !natH) {
+            return { url: src, width: natW, height: natH, scaled: false };
+        }
+        if (Math.max(natW, natH) <= threshold) {
+            return { url: src, width: natW, height: natH, scaled: false };
+        }
+        try {
+            const resp = await fetch(src);
+            if (!resp.ok) return { url: src, width: natW, height: natH, scaled: false };
+            const blob = await resp.blob();
+            const ratio = Math.min(1, maxSide / Math.max(natW, natH));
+            const width = Math.max(1, Math.round(natW * ratio));
+            const height = Math.max(1, Math.round(natH * ratio));
+            const bitmap = await createImageBitmap(blob, {
+                resizeWidth: width,
+                resizeHeight: height,
+                resizeQuality: 'high',
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { bitmap.close(); return { url: src, width: natW, height: natH, scaled: false }; }
+            ctx.drawImage(bitmap, 0, 0, width, height);
+            bitmap.close();
+            const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+            if (!outBlob) return { url: src, width: natW, height: natH, scaled: false };
+            return { url: URL.createObjectURL(outBlob), width, height, scaled: true };
+        } catch (e) {
+            console.warn('[decodeScaledUrl] 预缩放失败，回退原图:', e);
+            return { url: src, width: natW, height: natH, scaled: false };
+        }
+    }
+
     // ===== 卡片显示/隐藏动画 =====
     /**
      * @function showCard
@@ -191,6 +241,6 @@
     }
     Core.dom = {
         clickIfPresent, dispatchOrNavigate, escapeHtml, displayFileName, guardBrokenThumbs,
-        setLoupeLayer, showCard, hideCard, setButtonLoading,
+        setLoupeLayer, decodeScaledUrl, showCard, hideCard, setButtonLoading,
     };
 })();

@@ -9,7 +9,7 @@
     'use strict';
     const Core = window.SeedVR2Core = window.SeedVR2Core || {};
     const Components = window.SeedVR2Components = window.SeedVR2Components || {};
-    const { setLoupeLayer } = Core.dom;
+    const { setLoupeLayer, decodeScaledUrl } = Core.dom;
     const { saveViewPrefs } = Core.store;
 
     let activeCompareSlider = null;
@@ -288,9 +288,13 @@
             const w = this.container.offsetWidth, h = this.container.offsetHeight;
             const nx = imgX / w * this.natW, ny = imgY / h * this.natH;
             const dispScale = (this.mag / this.oneToOneMag) * 2;
-            if (this.mgBefore) setLoupeLayer(this.mgBefore, this.beforeSrc, this.natW, this.natH, dispScale, nx, ny, lensW, lensH);
+            // §8.13：预缩放源按缩放比换算背景尺寸与定位，保证放大镜取景一致
+            const ratio = this.loupeScaleRatio || 1;
+            const bSrc = this.loupeBeforeSrc || this.beforeSrc;
+            const aSrc = this.loupeAfterSrc || this.afterSrc;
+            if (this.mgBefore) setLoupeLayer(this.mgBefore, bSrc, this.natW * ratio, this.natH * ratio, dispScale, nx * ratio, ny * ratio, lensW, lensH);
             if (this.mgAfter) {
-                setLoupeLayer(this.mgAfter, this.afterSrc, this.natW, this.natH, dispScale, nx, ny, lensW, lensH);
+                setLoupeLayer(this.mgAfter, aSrc, this.natW * ratio, this.natH * ratio, dispScale, nx * ratio, ny * ratio, lensW, lensH);
                 this.mgAfter.style.clipPath = this.mode === 'horizontal'
                     ? `inset(0 0 0 ${this.position * 100}%)`
                     : `inset(${this.position * 100}% 0 0 0)`;
@@ -327,6 +331,10 @@
             this.beforeSrc = beforeSrc; this.afterSrc = afterSrc;
             this._fit();
             requestAnimationFrame(() => { this._updateSliderUI(this.position); this._applyTransform(); });
+            // §8.13：大图放大镜图层用 createImageBitmap 预缩放，避免 background-image 反复全分辨率解码
+            if (opts.loupeId && decodeScaledUrl && Math.max(natW, natH) > 4096) {
+                this._prepareLoupeSources(natW, natH);
+            }
         }
 
         _watchResize() {
@@ -349,12 +357,31 @@
             };
         }
 
+        /** §8.13：为放大镜准备预缩放源；生成失败回退原图，URL.revoke 由 destroy 负责。 */
+        async _prepareLoupeSources(natW, natH) {
+            const b = await decodeScaledUrl(this.beforeSrc, natW, natH);
+            const a = await decodeScaledUrl(this.afterSrc, natW, natH);
+            if (this.signal && this.signal.aborted) {
+                if (b.scaled) URL.revokeObjectURL(b.url);
+                if (a.scaled && a.url !== b.url) URL.revokeObjectURL(a.url);
+                return;
+            }
+            this.loupeBeforeSrc = b.url;
+            this.loupeAfterSrc = a.url;
+            this.loupeScaleRatio = b.scaled ? b.width / natW : 1;
+            this._loupeObjectUrls = [b, a].filter((x) => x.scaled).map((x) => x.url);
+        }
+
         destroy() {
             if (this._listeners) { this._listeners.abort(); this._listeners = null; this.signal = null; }
             if (this.dragAbort) { this.dragAbort.abort(); this.dragAbort = null; }
             if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
             if (this._alignCleanup) { this._alignCleanup(); this._alignCleanup = null; }
             this._tryAlign = null;
+            if (this._loupeObjectUrls) {
+                this._loupeObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+                this._loupeObjectUrls = null;
+            }
         }
     }
 

@@ -99,16 +99,59 @@ def test_b19_input_endpoint_404_for_unknown_task(client):
 
 def test_b18_file_path_requires_pathguard(client, monkeypatch):
     """B18：file_path 指向白名单外路径时返回 403；未提供任何输入返回 400。"""
+    from app.integrated_app.gpu_backend import gpu_manager
     from app.integrated_app.routes.restore import common
 
     async def _noop(*a, **k):
         return None
 
     monkeypatch.setattr(common, "ensure_model_loaded", _noop)
+    monkeypatch.setattr(type(gpu_manager), "is_gpu_available", property(lambda self: True))
     r = csrf_post(client, "/api/restore/", data={"file_path": "C:/Windows/system32/config/sam"})
     assert r.status_code == 403
     r = csrf_post(client, "/api/restore/", data={})
     assert r.status_code == 400
+
+
+def test_811_history_thumbnail_endpoint(tmp_path, monkeypatch):
+    """§8.11：历史缩略图端点生成 JPEG 缓存，按 size 钳位，缺失记录 404。"""
+    import base64
+
+    from app.integrated_app.app_server import create_app
+    from app.integrated_app.dependencies import get_config, get_history_db
+    from app.integrated_app.services import input_proxy
+
+    monkeypatch.setattr(input_proxy, "proxies_dir", lambda: tmp_path / "proxies")
+    src = tmp_path / "out.png"
+    src.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+    )
+
+    class _Rec:
+        output_file = str(src)
+        task_type = "image"
+
+    class _DB:
+        async def get_record(self, rid):
+            return _Rec() if rid == 42 else None
+
+    # 服务层：生成、缓存复用、缺失返回 None
+    thumb = input_proxy.ensure_thumbnail(42, str(src), "image", 240)
+    assert thumb and Path(thumb).is_file()
+    assert input_proxy.ensure_thumbnail(42, str(src), "image", 240) == thumb
+    assert input_proxy.ensure_thumbnail(999, str(tmp_path / "missing.png"), "image", 240) is None
+
+    # 端点层：依赖注入隔离（PathGuard 白名单需包含临时目录）
+    app = create_app({})
+    app.dependency_overrides[get_history_db] = lambda: _DB()
+    app.dependency_overrides[get_config] = lambda: {"runtime": {"security": {"allowed_base_dirs": [str(tmp_path)]}}}
+    with TestClient(app) as c:
+        r = c.get("/api/system/history/42/thumb?size=240")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        assert r.content[:2] == b"\xff\xd8"
+        assert c.get("/api/system/history/999/thumb").status_code == 404
 
 
 def test_css_layers_split_and_aggregate():
