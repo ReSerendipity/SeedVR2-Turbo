@@ -28,7 +28,7 @@ A standalone video & image super-resolution toolkit powered by SeedVR2 diffusion
 
 SeedVR2-Turbo 把字节跳动 Seed 团队与南洋理工大学 S-Lab 联合开源的 [SeedVR2](https://huggingface.co/ByteDance-Seed) 单步扩散修复模型，包装成一个**独立运行的本地 Web 应用**：上传一张图片或一段视频，即可完成超分辨率与细节增强，数据全程不出本机。它不依赖 ComfyUI，也不需要任何外部推理服务。
 
-对外正式分发为 **Tauri v2 桌面版**（单文件安装包 `SeedVR2-Setup-v<版本>.exe`，内嵌应用与引导解释器；首次启动需在「下载管理」页安装运行环境与模型）；开发者也可以直接用源码或便携分卷包在浏览器中运行。当前稳定版本为 **v2.0.3**（截至 2026-11-29）。
+对外正式分发为 **Tauri v2 Windows 桌面应用**。当前最新稳定版为 **v2.0.4**；安装器内含桌面应用及应用数据，推理运行环境与模型由用户首次启动后在「下载管理」中安装/下载。安装完成后可从桌面快捷方式或开始菜单启动。
 
 ### 核心特性
 
@@ -70,12 +70,12 @@ SeedVR2-Turbo 把字节跳动 Seed 团队与南洋理工大学 S-Lab 联合开�
 
 ### 快速开始
 
-> 推荐普通用户到 [Releases](https://github.com/ReSerendipity/SeedVR2-Turbo/releases) 下载 `SeedVR2-Setup-v<版本>.exe`（单文件安装包，内嵌应用与引导解释器），双击安装后首次启动在「下载管理」页安装运行环境与模型；同批发布 `.sha256` 供校验。以下为从源码运行的路径。
+> **普通用户无需克隆仓库、安装系统 Python 或运行启动脚本。** 当前最新稳定版为 **v2.0.4**：从 [GitHub Release 下载 Windows 安装包](https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download/v2.0.4/SeedVR2-Setup-v2.0.4.exe)，并可用同批 [SHA-256 文件](https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download/v2.0.4/SeedVR2-Setup-v2.0.4.exe.sha256)校验。
 
 **1. 环境**
 
-- Windows x64、NVIDIA CUDA GPU（必须，不支持纯 CPU 推理）、Python 3.12–3.14（`pyproject.toml` 要求 `>=3.12,<3.15`）。
-- 磁盘：安装包约 0.4GB；安装后不含模型约 3GB；下载 3B 模型后约 25GB，建议预留 ≥ 30GB。视频修复需自行安装 FFmpeg 并加入 PATH（因许可证原因不随包分发，见 [NOTICE](NOTICE)）。
+- 适用于 Windows 10/11 x64；图像/视频修复需要 NVIDIA CUDA GPU。Windows LTSC 等精简系统可能需要另行安装 WebView2 Runtime。
+- 双击 `SeedVR2-Setup-v2.0.4.exe` 完成安装，然后从桌面快捷方式或开始菜单启动 **SeedVR2**。日常使用不需要打开终端或运行 `.bat` / Python 脚本。
 
 **2. 安装依赖**
 
@@ -202,8 +202,8 @@ docker build -t seedvr2 .
 docker run --gpus all -p 7870:7870 seedvr2
 
 # 或使用随 v* 标签发布的 GHCR 镜像
-docker pull ghcr.io/reserendipity/seedvr2-turbo:2.0.2
-docker run --gpus all -p 7870:7870 ghcr.io/reserendipity/seedvr2-turbo:2.0.2
+docker pull ghcr.io/reserendipity/seedvr2-turbo:2.0.4
+docker run --gpus all -p 7870:7870 ghcr.io/reserendipity/seedvr2-turbo:2.0.4
 ```
 
 环境变量模板见 `.env.example`，常用 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`。
@@ -260,7 +260,7 @@ seedvr2 restore -i photo.png -o outputs --server-url http://127.0.0.1:7870
 
 SeedVR2-Turbo packages the [SeedVR2](https://huggingface.co/ByteDance-Seed) one-step diffusion restoration model (jointly open-sourced by ByteDance's Seed team and NTU S-Lab) into a **standalone local web app**: upload an image or video and get super-resolution / detail enhancement on the spot, with all data staying on your machine. It does **not** depend on ComfyUI or any external inference service.
 
-The supported distribution is a **Tauri v2 desktop build**, shipped as a single-file Windows installer (`SeedVR2-Setup-v<version>.exe`, containing the app and bootstrap interpreter; the torch runtime and model weights are installed on first launch from the Downloads page); developers can also run it from source or via the portable bundle in a browser. Current stable release: **v2.0.2** (as of 2026-11-24).
+The supported distribution is a **Tauri v2 Windows desktop app**. The latest stable release is **v2.0.4**. The installer contains the desktop app and its application payload; users install the inference runtime and download model weights from the in-app Download Manager on first use.
 
 ### Highlights
 
@@ -301,12 +301,12 @@ The supported distribution is a **Tauri v2 desktop build**, shipped as a single-
 
 ### Quick start
 
-> Regular users should download the [single-file Windows installer, `SeedVR2-Setup-v<version>.exe`](https://github.com/ReSerendipity/SeedVR2-Turbo/releases), and run it. Below is the from-source path.
+> **Regular users do not need to clone the repository, install system Python, or run startup scripts.** The current stable release is **v2.0.4**: download the [Windows installer](https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download/v2.0.4/SeedVR2-Setup-v2.0.4.exe); the matching [SHA-256 file](https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download/v2.0.4/SeedVR2-Setup-v2.0.4.exe.sha256) is available for verification.
 
 **1. Requirements**
 
-- Windows x64, an NVIDIA CUDA GPU (required; pure CPU inference is not supported), Python 3.12+.
-- ≥ 15 GB disk; video restoration requires FFmpeg on PATH (not bundled for licensing reasons, see [NOTICE](NOTICE)).
+- Windows 10/11 x64. An NVIDIA CUDA GPU is required for image/video restoration. Windows LTSC and other stripped-down editions may need WebView2 Runtime installed separately.
+- Run `SeedVR2-Setup-v2.0.4.exe`, finish setup, then launch **SeedVR2** from the desktop shortcut or Start menu. Normal use does not require a terminal, `.bat` file, or Python command.
 
 **2. Install dependencies**
 
@@ -417,8 +417,8 @@ docker build -t seedvr2 .
 docker run --gpus all -p 7870:7870 seedvr2
 
 # Or use the GHCR image published with v* tags
-docker pull ghcr.io/reserendipity/seedvr2-turbo:2.0.2
-docker run --gpus all -p 7870:7870 ghcr.io/reserendipity/seedvr2-turbo:2.0.2
+docker pull ghcr.io/reserendipity/seedvr2-turbo:2.0.4
+docker run --gpus all -p 7870:7870 ghcr.io/reserendipity/seedvr2-turbo:2.0.4
 ```
 
 Environment variables: see `.env.example`; a common one is `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.

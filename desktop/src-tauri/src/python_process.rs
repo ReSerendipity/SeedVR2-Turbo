@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -296,35 +296,38 @@ impl PythonProcess {
 /// 全局共享的 Python 进程管理器
 pub struct PythonState {
     pub process: Mutex<PythonProcess>,
-    pub last_startup_status: Mutex<Option<StartupStatus>>,
 }
 
 /// 启动事件负载
 #[derive(Serialize, Clone)]
 pub struct StartupStatus {
-    pub message: String,
+    message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// 发送启动状态：先写入共享缓存（供后注册的页面主动拉取），再广播事件。
+/// 最近一次启动状态缓存：启动页加载/刷新后可主动拉取，避免页面脚本注册前的事件丢失
+#[derive(Default)]
+pub struct StartupStatusCache(Mutex<Option<StartupStatus>>);
+
+/// 前端命令：读取最近一次启动状态（启动页加载后调用，弥补事件监听注册前的空窗）
+#[tauri::command]
+pub fn get_startup_status(cache: State<'_, StartupStatusCache>) -> Option<StartupStatus> {
+    cache.0.lock().ok().and_then(|guard| guard.clone())
+}
+
+/// 向发送启动状态：先写入缓存再广播，晚订阅的页面也能通过 get_startup_status 补齐
 pub fn emit_startup_status(app: &AppHandle, message: &str, error: Option<String>) {
-    let payload = StartupStatus {
+    let status = StartupStatus {
         message: message.to_string(),
         error,
     };
-    if let Some(state) = app.try_state::<Arc<PythonState>>() {
-        if let Ok(mut guard) = state.last_startup_status.lock() {
-            *guard = Some(payload.clone());
+    if let Some(cache) = app.try_state::<StartupStatusCache>() {
+        if let Ok(mut guard) = cache.0.lock() {
+            *guard = Some(status.clone());
         }
     }
-    let _ = app.emit("startup-status", payload);
-}
-
-/// 前端命令：读取最近一次启动状态（消除启动页监听器注册前早失败事件丢失竞态）。
-#[tauri::command]
-pub fn get_startup_status(state: State<'_, Arc<PythonState>>) -> Option<StartupStatus> {
-    state.last_startup_status.lock().ok().and_then(|g| g.clone())
+    let _ = app.emit("startup-status", status);
 }
 
 /// 环境安装成功后由后端写入解释器目录的元信息文件名（与

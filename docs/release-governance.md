@@ -16,7 +16,7 @@
 ## 1. 版本号规范
 
 - 遵循 SemVer `MAJOR.MINOR.PATCH`；预发布用 `-alpha.N` / `-beta.N` / `-rc.N`（公共条款，§10.2）。
-- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.2，截至 2026-11-29）。
+- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.4，截至 2026-12-17）。
 - 必须同步的其它版本位：
   - `app/integrated_app/version.py`：运行时直读 `pyproject.toml`，不另存版本串。
   - `CHANGELOG.md`：每个发版小节标题含版本号。
@@ -49,8 +49,7 @@
 
 | 产物 | 构建位置 | 标签 / 命名 | 完整性手段 |
 |---|---|---|---|
-| Windows x64 单文件安装器 | 远端（`desktop-installer.yml`） | `SeedVR2-Setup-v<ver>.exe` + `SeedVR2-Setup-v<ver>.exe.sha256`；不可变（已发布资产不覆盖） | 随附 `.sha256`；NSIS 静默覆盖安装，`/RELAUNCH` 自动重启 |
-| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8，可选） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
+| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
 | 容器镜像 `ghcr.io/reserendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
 
 - 容器镜像：推 `ghcr.io`，`packages: write`；镜像引用全小写；镜像内不含模型权重（`.dockerignore` 排除 `model/`），运行时挂载。

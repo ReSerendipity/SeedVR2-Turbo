@@ -26,6 +26,7 @@
     "allow-set-auto-check-update",
     "allow-open-log-dir",
     "allow-retry-start",
+    "allow-get-startup-status",
     "allow-restart-service",
     "allow-show-main-window",
     "allow-save-window-state",

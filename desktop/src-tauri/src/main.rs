@@ -164,7 +164,8 @@ fn start_watchdog(app: AppHandle, state: Arc<PythonState>) {
                     &app.state::<Arc<AppPaths>>().log_dir,
                     None,
                     "watchdog: python process not alive while status=Running",
-                );                emit_startup_status(&app, "检测到进程崩溃，正在重启...", None);
+                );
+                emit_startup_status(&app, "检测到进程崩溃，正在重启...", None);
 
                 let restarted = {
                     let mut proc = state.process.lock().unwrap();
@@ -303,12 +304,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 全局状态
     let python_state = Arc::new(PythonState {
         process: std::sync::Mutex::new(PythonProcess::new(runtime_dir, app_dir, log_dir)),
-        last_startup_status: std::sync::Mutex::new(None),
     });
     app.manage(python_state.clone());
     app.manage(Arc::new(updater::UpdateState::new()));
     app.manage(tray::TrayState::default());
     app.manage(drag_drop::DraggedFiles::default());
+    app.manage(python_process::StartupStatusCache::default());
 
     // 更新器进程控制器
     {
@@ -563,8 +564,8 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             retry_start,
-            restart_service,
             python_process::get_startup_status,
+            restart_service,
             trigger_check_update,
             open_update_dialog,
             open_log_dir,
@@ -626,12 +627,20 @@ fn main() {
                         // Toast/托盘激活回前台时恢复任务栏可见
                         let _ = win.set_skip_taskbar(false);
                     }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        // Tauri 2 主窗口拖放由窗口层派发（WindowEvent::DragDrop），
+                        // 在此登记文件白名单（read_dragged_file 权限边界，Issue #227）
+                        if win.label() == window::MAIN_LABEL {
+                            app.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
+                        }
+                    }
                     _ => {}
                 }
             }
         })
         .on_webview_event(|webview, event| {
-            // 拖放进入应用时登记文件白名单（read_dragged_file 权限边界）
+            // 保留 WebView 层派发兜底（与 on_window_event 的 WindowEvent::DragDrop 重复登记
+            // 对 HashSet 无副作用）；Tauri 2.11 主窗口实际走窗口层，见 Issue #227
             if let WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 webview.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
             }
