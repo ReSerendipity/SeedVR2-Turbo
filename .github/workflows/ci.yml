@@ -38,6 +38,8 @@ jobs:
       relevant: ${{ steps.scope.outputs.relevant }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - name: Version consistency (tag)
         if: startsWith(github.ref, 'refs/tags/')
         run: python scripts/version_check.py --tag "${{ github.ref_name }}"
@@ -45,8 +47,6 @@ jobs:
       - name: Version consistency
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: python scripts/version_check.py
-        with:
-          fetch-depth: 0
       - id: scope
         shell: bash
         # 表达式一律经 env 传入，绝不直接插进 run：分支名等字段属可影响字符串，
