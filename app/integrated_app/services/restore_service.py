@@ -93,30 +93,13 @@ __all__ = [
     "vram_leak_detector",
 ]
 
-
-# SVR-03 兼容层：拆分前外部测试/插件常用
-# ``monkeypatch.setattr(restore_service, "recommend_params", fake)`` 的方式替换依赖。
-# 拆分后实现模块已各自持有同名全局；这里在门面被赋值时同步到所有含该名字的
-# 实现模块，保持既有补丁语义（只影响本次进程，不改持久状态）。
-import sys as _sys
-import types as _types
-
-from . import restore_batch as _restore_batch
-from . import restore_degradation as _restore_degradation
-from . import restore_preflight as _restore_preflight
-from . import restore_tasks as _restore_tasks
-
 logger = logging.getLogger(__name__)
 
-_IMPLEMENTATIONS = (_restore_preflight, _restore_tasks, _restore_degradation, _restore_batch)
-
-
-class _RestoreServiceModule(_types.ModuleType):
-    def __setattr__(self, name, value):  # noqa: D105 - module-level patch shim
-        super().__setattr__(name, value)
-        for module in _IMPLEMENTATIONS:
-            if name in module.__dict__:
-                setattr(module, name, value)
-
-
-_sys.modules[__name__].__class__ = _RestoreServiceModule
+# P3-d（2026-12-25 审查）：已移除历史 `_RestoreServiceModule.__setattr__` 兼容层。
+# 该 shim 让 `monkeypatch.setattr(restore_service, "X", mock)` 被静默广播到所有含同名全局的
+# 实现模块——既是脆弱的黑魔法，也让「补丁到底打在哪」不可见。现在本模块只是纯再导出门面：
+# 需要替换实现依赖的测试/插件请直接 patch 定义处模块：
+#   - restore_preflight：vram_preflight_gate / _probe_media_geometry / _load_app_config_dict 等
+#   - restore_tasks：process_image_task / process_video_task / run_task_with_state / task_state_store 等
+#   - restore_batch：process_batch_background / compute_output_mean_luma 等
+#   - restore_degradation：apply_oom_degradation / build_degradation_metadata 等

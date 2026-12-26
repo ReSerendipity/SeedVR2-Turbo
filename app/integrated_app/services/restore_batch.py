@@ -13,13 +13,12 @@ from app.integrated_app.checkpoint import TaskCheckpoint, _file_fingerprint
 from app.integrated_app.engines.seedvr2_engine import ImageInferenceConfig
 from app.integrated_app.exceptions import DiskSpaceError
 from app.integrated_app.history_db import HistoryDB, HistoryRecord
-from app.integrated_app.metrics import compute_output_mean_luma, metrics_collector
 from app.integrated_app.model_registry import model_registry
-from app.integrated_app.optimization.gpu.vram_leak_detector import vram_leak_detector
 from app.integrated_app.services.task_state import task_state_store
 from app.integrated_app.utils.hashing import compute_file_sha256
 from app.integrated_app.utils.retry import exponential_backoff_with_jitter
 
+from .restore_accounting import record_failure_outcome, record_success_outcome
 from .restore_degradation import (
     _DEGRADATION_TRACKED_KEYS,
     apply_ffmpeg_lineage,
@@ -33,7 +32,6 @@ from .restore_preflight import (
     ensure_disk_space,
     is_ram_exhaustion,
 )
-from .restore_state import oom_breaker, quality_breaker
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +110,17 @@ async def process_batch_background(
     )
 
     results = cached["results"]
-    completed = 0
-    failed = 0
+    if results_to_update is not None:
+        # P1-5：重试场景 results 里已有上一轮结果（已完成项保持 completed），
+        # 计数必须续算——历史实现从 0 重来并在每步覆盖缓存，重试 2 个失败文件后
+        # 进度会显示 completed=2/total=10
+        completed = sum(1 for r in results if r.get("status") == "completed")
+        failed = 0
+        # 缓存里的 failed 计数同步清零（重试前失败项已被端点重置为 pending）
+        task_state_store.update_cached(batch_id, completed=completed, failed=0)
+    else:
+        completed = 0
+        failed = 0
     engine = model_registry.get_engine()
 
     # D9：批量进度 SSE 事件推送（发布到 task_event_bus，按 batch_id 分片；
@@ -184,7 +191,7 @@ async def process_batch_background(
                     task_item["output_path"] = fp.get("output_path", "")
                     results.append(task_item)
                     # P1-7：逐文件即时落库，崩溃/重启不再丢失已完成文件的账目
-                    skip_geometry = _probe_media_geometry(media_path, media_type)
+                    skip_geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
                     await history_db.add_record(
                         HistoryRecord(
                             task_type=media_type,
@@ -203,7 +210,7 @@ async def process_batch_background(
 
         if task_queue.is_cancelled(batch_id):
             for remaining in media_files[i:]:
-                cancel_geometry = _probe_media_geometry(remaining, media_type)
+                cancel_geometry = await asyncio.to_thread(_probe_media_geometry, remaining, media_type)
                 await history_db.add_record(
                     HistoryRecord(
                         task_type=media_type,
@@ -240,13 +247,32 @@ async def process_batch_background(
             try:
                 from PIL import Image
 
+                from app.integrated_app.spec import (
+                    capped_double_res_target,
+                    double_res_tile_params,
+                    resolve_max_output_side,
+                )
+
                 with Image.open(media_path) as im:
                     width, height = im.size
+                if width > 0 and height > 0:
                     short_edge = min(width, height)
-                    target_res = short_edge * 2
+                    # P1-7：复用单任务链路的像素上限（8MP）与 inference.max_output_side
+                    # 钳位，历史实现直接 short_edge*2 会绕过上限导致大图显存超卖
+                    target_res = capped_double_res_target(
+                        width,
+                        height,
+                        max_output_side=resolve_max_output_side(app_config),
+                    )
+                    tile_size, tile_overlap = double_res_tile_params(short_edge)
                     current_config["resolution"] = target_res
+                    current_config["encode_tile_size"] = tile_size
+                    current_config["encode_tile_overlap"] = tile_overlap
+                    current_config["decode_tile_size"] = tile_size
+                    current_config["decode_tile_overlap"] = tile_overlap
                     logger.info(
-                        f"[double_res] 文件 {os.path.basename(media_path)}: 图片尺寸 {width}x{height} -> 短边 {short_edge} -> 分辨率 {target_res}"
+                        f"[double_res] 文件 {os.path.basename(media_path)}: 图片尺寸 {width}x{height} "
+                        f"-> 短边 {short_edge} -> 分辨率 {target_res}"
                     )
             except Exception as e:
                 logger.warning(f"[double_res] 无法读取图片尺寸 {media_path}, 保留原分辨率：{e}")
@@ -321,7 +347,7 @@ async def process_batch_background(
                         _emit_progress()
 
                     engine.set_progress_callback(progress_callback)
-                    # OOM 降级可能向 current_config 注入 blocks_to_swap；
+                    # OOM 降级可能向 current_config 注入 blocks_to_swap / tile 参数；
                     # 仅在键存在时传入，避免用 0 覆盖引擎默认的 blockswap 配置
                     infer_kwargs = {
                         "resolution": current_config["resolution"],
@@ -331,8 +357,19 @@ async def process_batch_background(
                         # 首次尝试就保留段帧，失败后的重试才有可校验的续跑素材。
                         "resume_frames": (max_retries > 0),
                     }
-                    if "blocks_to_swap" in current_config:
-                        infer_kwargs["blocks_to_swap"] = current_config["blocks_to_swap"]
+                    # P1-4：与单任务链路对齐透传 blocks_to_swap / batch_size /
+                    # force_reload_dit 及 VAE tile（tile 键让 TILE_DECREASE 生效）
+                    for key in (
+                        "blocks_to_swap",
+                        "batch_size",
+                        "force_reload_dit",
+                        "encode_tile_size",
+                        "encode_tile_overlap",
+                        "decode_tile_size",
+                        "decode_tile_overlap",
+                    ):
+                        if key in current_config:
+                            infer_kwargs[key] = current_config[key]
                     result = await engine.infer_video(
                         video_path=media_path,
                         output_dir=output_dir,
@@ -348,43 +385,17 @@ async def process_batch_background(
                     task_item["processing_time"] = result.processing_time
                     task_item["error"] = None
                     completed += 1
-                    # 推理指标记账 + 输出体积统计（成本治理 P1-1）
-                    output_size = 0
-                    try:
-                        if result.output_path and os.path.exists(result.output_path):
-                            output_size = os.path.getsize(result.output_path)
-                    except OSError:
-                        output_size = 0
-                    # MLOps P-2：输出侧轻量质量信号（视频产出由 helper 判扩展名后返回 None）
-                    output_mean_luma = compute_output_mean_luma(result.output_path or "")
-                    task_item["output_size_bytes"] = output_size
-                    task_item["vram_peak_mb"] = float(
-                        (getattr(result, "metadata", None) or {}).get("vram_peak_mb") or 0.0
-                    )
-                    metrics_collector.record_inference(
-                        success=True,
-                        duration=result.processing_time or 0.0,
+                    # P3-a：成功记账与单任务链路共用 restore_accounting（体积/亮度/指标/质量熔断/
+                    # 显存泄漏检测/OOM 复位），亮度计算经 to_thread 执行（P2-9）
+                    stats = await asyncio.to_thread(
+                        record_success_outcome,
+                        result,
                         model_size=use_model_size,
                         input_type=media_type,
-                        output_mean_luma=output_mean_luma,
+                        task_id=batch_id,
                     )
-                    # 评估 A3 整改：批量链路同样喂入质量劣化熔断（与单任务路径同语义）
-                    try:
-                        quality_breaker.record_output_luma(output_mean_luma)
-                    except Exception as qb_err:  # noqa: BLE001 — 观测面失败不影响主流程
-                        logger.warning(f"[{batch_id}] 质量劣化熔断记录失败（忽略）: {qb_err}")
-                    # P2-4：批量链路同样喂入显存泄漏检测器
-                    batch_vram = float(task_item.get("vram_peak_mb") or 0.0)
-                    if batch_vram > 0:
-                        try:
-                            vram_leak_detector.record(
-                                peak_mb=batch_vram,
-                                model_size=use_model_size,
-                                input_type=media_type,
-                                task_id=batch_id,
-                            )
-                        except Exception as leak_err:  # noqa: BLE001 — 检测失败不影响主流程
-                            logger.warning(f"[{batch_id}] 显存泄漏检测失败: {leak_err}")
+                    task_item["output_size_bytes"] = stats["output_size_bytes"]
+                    task_item["vram_peak_mb"] = stats["vram_peak_mb"]
                     task_state_store.update_cached(batch_id, completed=completed)
 
                     # 断点续跑：保存 checkpoint
@@ -427,21 +438,49 @@ async def process_batch_background(
                         task_item["status"] = "failed"
                         task_item["error"] = last_error
                         failed += 1
-                        metrics_collector.record_inference(
-                            success=False,
-                            duration=float(result.processing_time or 0.0),
+                        # P3-a：失败记账与单任务链路共用 restore_accounting（指标 + OOM/RAM 熔断）
+                        record_failure_outcome(
+                            last_error,
                             model_size=use_model_size,
                             input_type=media_type,
+                            duration=float(result.processing_time or 0.0),
+                            task_id=batch_id,
                         )
                         task_state_store.update_cached(batch_id, failed=failed)
                         if is_ram_exhaustion(last_error):
                             # 评估 P2-2：RAM 守卫属资源耗尽，跳过重试并计入熔断
                             logger.error(f"批量处理遇系统内存耗尽，跳过该文件重试：{media_path}")
-                            oom_breaker.record_failure(is_oom=True)
 
             except asyncio.CancelledError:
+                # P0-3 / P2-14：取消或超时都要为「当前文件」补写账目（此前直接 raise 跳过
+                # 批末落账），并按 is_timed_out 区分超时与用户取消
+                timed_out = getattr(task_queue, "is_timed_out", lambda _tid: False)(batch_id)
+                cancel_reason = "任务执行超时" if timed_out else "用户取消"
                 task_item["status"] = "cancelled"
-                task_item["error"] = "用户取消"
+                task_item["error"] = cancel_reason
+                try:
+                    cancel_geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
+                    await history_db.add_record(
+                        HistoryRecord(
+                            task_type=media_type,
+                            input_file=media_path,
+                            model_size=use_model_size,
+                            status="cancelled",
+                            error_message=f"{cancel_reason}：{current_filename}",
+                            input_width=cancel_geometry[0] if cancel_geometry else 0,
+                            input_height=cancel_geometry[1] if cancel_geometry else 0,
+                            input_duration_sec=cancel_geometry[2] if cancel_geometry else 0.0,
+                        )
+                    )
+                except Exception as record_err:  # noqa: BLE001 — 取消路径落账失败不掩盖取消语义
+                    logger.warning(f"[{batch_id}] 取消路径补写当前文件账目失败: {record_err}")
+                if timed_out:
+                    await task_state_store.update(
+                        batch_id,
+                        history_db,
+                        status="failed",
+                        error_message=f"批量任务执行超时（文件 {current_filename}），已强制终止",
+                    )
                 raise
             except Exception as e:
                 last_error = str(e)
@@ -467,17 +506,19 @@ async def process_batch_background(
                     task_item["status"] = "failed"
                     task_item["error"] = last_error
                     failed += 1
-                    metrics_collector.record_inference(
-                        success=False,
-                        duration=0.0,
+                    # P3-a：失败记账与单任务链路共用 restore_accounting（指标 + OOM/RAM 熔断）
+                    record_failure_outcome(
+                        last_error,
                         model_size=use_model_size,
                         input_type=media_type,
+                        duration=0.0,
+                        task_id=batch_id,
                     )
                     task_state_store.update_cached(batch_id, failed=failed)
                     if is_ram_exhaustion(last_error):
-                        # 评估 P2-2：RAM 守卫属资源耗尽，跳过重试并计入熔断
+                        # 评估 P2-2：RAM 守卫属资源耗尽，跳过重试并计入熔断（记账已由
+                        # record_failure_outcome 统一完成，这里仅补充日志）
                         logger.error(f"批量处理遇系统内存耗尽，跳过该文件重试：{media_path}")
-                        oom_breaker.record_failure(is_oom=True)
                     logger.error(
                         f"批量处理 {batch_id} {media_type} {i+1}/{len(media_files)} 最终失败：{media_path}, {e}"
                     )
@@ -503,7 +544,7 @@ async def process_batch_background(
         # 进程级缓存；置于降级合并之后，避免被覆盖）
         batch_parameters_json = apply_ffmpeg_lineage(batch_parameters_json, media_type)
         # 输入分布台账（评估 P2-4a）：批量主路径每文件探测一次宽高/时长；失败留 0
-        geometry = _probe_media_geometry(media_path, media_type)
+        geometry = await asyncio.to_thread(_probe_media_geometry, media_path, media_type)
         await history_db.add_record(
             HistoryRecord(
                 task_type=media_type,

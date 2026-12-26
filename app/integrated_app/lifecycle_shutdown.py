@@ -38,11 +38,15 @@ async def shutdown_components(app: FastAPI) -> None:
     Args:
         app: 正在运行的应用实例（组件挂载在 app.state）。
     """
-    model_registry = getattr(app.state, "model_registry", None)
-    if model_registry is not None:
-        _bridge = getattr(app.state, "_bridge_model_status_to_sse", None)
-        if _bridge is not None:
-            model_registry.remove_listener(_bridge)
+    # P2-15：model_registry 是模块级单例（app.state 上从未挂过），历史实现
+    # getattr(app.state, "model_registry", None) 恒为 None → SSE 桥接监听器永不摘除
+    # （多 app 实例/测试下监听器累积）。这里直接取全局单例作为兜底。
+    from app.integrated_app.model_registry import model_registry as _global_model_registry
+
+    model_registry = getattr(app.state, "model_registry", None) or _global_model_registry
+    _bridge = getattr(app.state, "_bridge_model_status_to_sse", None)
+    if _bridge is not None:
+        model_registry.remove_listener(_bridge)
 
     file_cache = getattr(app.state, "file_cache", None)
     if file_cache is not None:

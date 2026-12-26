@@ -22,6 +22,7 @@ SeedVR2 - 应用服务器入口模块
     - 观察者模式实现模型状态到 SSE 的桥接
 """
 
+import asyncio
 import logging
 import logging.handlers
 import os
@@ -163,13 +164,6 @@ def create_app(config: dict | None = None) -> FastAPI:
     if env_origins:
         allowed_origins = [origin.strip() for origin in env_origins.split(",") if origin.strip()]
     allow_credentials = "*" not in allowed_origins
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=allowed_origins,
-        allow_credentials=allow_credentials,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     app.add_middleware(CSRFMiddleware)
 
@@ -370,11 +364,47 @@ def create_app(config: dict | None = None) -> FastAPI:
                 Exception: 任务提交失败时返回错误信息。
             """
             try:
-                task_id = _engine_scheduler.submit(
+                # P0：引擎提交入口同样受路径白名单约束（与 /api/restore 同源），
+                # 避免成为绕过 PathGuard 直接提交任意本地路径的旁路
+                from app.integrated_app.security.path_guard import build_default_path_guard
+
+                _allowed_dirs = ((config.get("runtime", {}) or {}).get("security", {}) or {}).get(
+                    "allowed_base_dirs", ["outputs/", "data/uploads/"]
+                )
+                _guard = build_default_path_guard(os.getcwd(), list(_allowed_dirs))
+                if not input_path or not _guard.is_safe_path(input_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输入路径不在允许的目录范围内",
+                        status=403,
+                    )
+                if output_path and not _guard.is_safe_path(output_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输出路径不在允许的目录范围内",
+                        status=403,
+                    )
+                task_id = _engine_scheduler.prepare(
                     engine_name=engine_name,
                     input_path=input_path,
                     output_path=output_path,
                 )
+                # P3-e：经统一 TaskQueue 单 worker 串行执行——历史实现走调度器自有
+                # ThreadPoolExecutor，与主队列并行推理会抢同一张 GPU（两份模型同时驻留）
+                from app.integrated_app.exceptions import TaskQueueFullError
+
+                try:
+                    await app.state.task_queue.submit(
+                        task_id,
+                        lambda tid=task_id: asyncio.to_thread(_engine_scheduler.execute, tid),
+                    )
+                except TaskQueueFullError as e:
+                    _engine_scheduler.mark_error(task_id, e.message)
+                    return respond_error(
+                        code="TASK_QUEUE_FULL",
+                        message=e.message,
+                        status=503,
+                    )
                 return respond_success({"task_id": task_id})
             except Exception:
                 logger.exception("引擎任务提交失败")
@@ -443,6 +473,18 @@ def create_app(config: dict | None = None) -> FastAPI:
     # 安全响应头中间件（M-02）：最外层，确保全部响应（含 401/403/429）携带 CSP 等安全头。
     # 必须最后注册（Starlette add_middleware 为 LIFO，最后添加 = 最先执行 / 响应最后装配）。
     app.add_middleware(SecurityHeadersMiddleware, config=config)
+
+    # P1-6：CORS 必须位于最外层（LIFO 下最后注册 = 最先执行）——历史实现把它注册在
+    # 最前面（最内层），导致 CSRF 403 / BasicAuth 401 / RateLimit 429 等中间件直接
+    # 产生的响应不带 CORS 头，且开启 BasicAuth 时浏览器 OPTIONS 预检会被 401 拦截。
+    # 放在最外层后：预检由 CORSMiddleware 直接应答，内层任何响应都会补上 CORS 头。
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=allow_credentials,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     try:
         from pathlib import Path

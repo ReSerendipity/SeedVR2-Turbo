@@ -41,6 +41,15 @@ router = APIRouter(prefix="/api/system", tags=["系统状态"])
 
 _start_time = time.time()
 
+# 本机回环客户端地址白名单（与 routes/downloads.py 的 LOOPBACK_HOSTS 同一口径：
+# 含 IPv4 映射的 IPv6 形式 ::ffff:127.0.0.1，否则双栈监听下本机调用会被误拒）
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
+
+
+def _is_loopback_client(host: str) -> bool:
+    """判断客户端地址是否属于本机回环（/shutdown 仅允许本机调用）。"""
+    return host in _LOOPBACK_HOSTS
+
 
 @router.post("/shutdown")
 async def shutdown_server(request: Request) -> JSONResponse:
@@ -59,7 +68,7 @@ async def shutdown_server(request: Request) -> JSONResponse:
     }
     """
     client_host = request.client.host if request.client else ""
-    if client_host not in ("127.0.0.1", "::1", "localhost"):
+    if not _is_loopback_client(client_host):
         raise HTTPException(status_code=403, detail="仅允许本机调用")
 
     from app.integrated_app.lifecycle_shutdown import shutdown_components
@@ -72,7 +81,7 @@ async def shutdown_server(request: Request) -> JSONResponse:
             os._exit(0)
 
     asyncio.create_task(_do_shutdown())
-    return JSONResponse({"status": "shutting_down"})
+    return JSONResponse({"success": True, "status": "shutting_down"})
 
 
 @router.get("/ping", response_model=PingResponse)

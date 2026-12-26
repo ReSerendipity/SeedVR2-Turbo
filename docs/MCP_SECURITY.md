@@ -33,6 +33,11 @@ MCP 服务器（`app/integrated_app/mcp_server.py`）默认走 stdio，工具白
 - **白名单**：`runtime.security.mcp_enabled_tools` 同时在 `tools/list` 与 `tools/call` 过滤；空列表 = 全部禁用。
 - **频率预算**：`mcp_max_calls_per_minute` 是滑动 60 秒窗口；超限返回 `-32000`。0 = 不限频，仅建议本机调试使用。
 - **路径**：`restore` 的 `media_path` 由引擎/路由的路径守卫校验；MCP 不额外放宽 `allowed_base_dirs`。
+- **执行路径（P3-e）**：MCP stdio 进程通常没有进程内引擎，`restore` 经本机 HTTP 服务
+  `POST /api/restore/`（`file_path` 模式）提交并轮询 `/api/restore/{task_id}/result` 到终态——
+  与 WebUI 任务共享 TaskQueue 单 worker 串行队列、历史落账与重试降级；服务端会再次过 PathGuard。
+  服务模式不支持自定义 `output_dir`（产物统一写入 `outputs/`）；服务启用 BasicAuth 时凭据取自
+  `SEEDVR2_AUTH_USERNAME` / `SEEDVR2_AUTH_PASSWORD` 环境变量。
 - **无提权**：MCP 不提供 shell、端口管理、更新器或任意文件读写工具；这些能力只在 HTTP/CLI 的显式入口。
 
 ## 审计日志

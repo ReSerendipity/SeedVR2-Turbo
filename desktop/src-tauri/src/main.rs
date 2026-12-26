@@ -164,8 +164,7 @@ fn start_watchdog(app: AppHandle, state: Arc<PythonState>) {
                     &app.state::<Arc<AppPaths>>().log_dir,
                     None,
                     "watchdog: python process not alive while status=Running",
-                );
-                emit_startup_status(&app, "检测到进程崩溃，正在重启...", None);
+                );                emit_startup_status(&app, "检测到进程崩溃，正在重启...", None);
 
                 let restarted = {
                     let mut proc = state.process.lock().unwrap();
@@ -304,12 +303,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 全局状态
     let python_state = Arc::new(PythonState {
         process: std::sync::Mutex::new(PythonProcess::new(runtime_dir, app_dir, log_dir)),
+        last_startup_status: std::sync::Mutex::new(None),
     });
     app.manage(python_state.clone());
     app.manage(Arc::new(updater::UpdateState::new()));
     app.manage(tray::TrayState::default());
     app.manage(drag_drop::DraggedFiles::default());
-    app.manage(python_process::StartupStatusCache::default());
 
     // 更新器进程控制器
     {

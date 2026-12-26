@@ -75,6 +75,9 @@ class TaskQueue:
         self._cancel_callbacks: dict[str, CancelCallback] = {}
         # 当前运行中任务的取消回调（_worker 中设置，便于超时时调用）
         self._current_cancel_callback: CancelCallback | None = None
+        # P0-3：已被 worker 判定为超时的任务 ID（run_task_with_state 据此把终态记为
+        # failed/timeout，而不是被 asyncio.CancelledError 统一误记为「用户取消」）
+        self._timed_out_ids: set[str] = set()
 
     async def start(self):
         """启动队列 worker"""
@@ -129,6 +132,7 @@ class TaskQueue:
                 detail={"queue_maxsize": self._queue.maxsize, "queue_size": self._queue.qsize()},
             ) from exc
         self._cancelled_ids.discard(task_id)
+        self._timed_out_ids.discard(task_id)
         if on_cancel is not None:
             self._cancel_callbacks[task_id] = on_cancel
         logger.info(f"任务 {task_id} 已提交到队列（on_cancel={'已注入' if on_cancel else '无'}）")
@@ -138,7 +142,12 @@ class TaskQueue:
 
         - 若任务正在运行：先调用 on_cancel 回调（让底层推理线程主动退出），
           再取消 asyncio.Task（兜底）。
-        - 若任务仍在队列中：标记为已取消，worker 取出时跳过。
+        - 若任务仍在队列中：仅标记为已取消，worker 取出时跳过；**绝不调用 on_cancel**。
+
+        P0-2 修复：``on_cancel`` 通常是引擎级方法（``engine.request_cancel``，置位
+        引擎的全局取消事件），对所有任务都是同一个可调用对象。历史实现在任务尚未
+        运行时也无条件调用它——取消排队中的任务 B 会置位正在运行的 A 的取消事件，
+        把 A 误杀。现在只有「当前正在运行的任务」才触发回调。
 
         REFACTOR [E4-1]: 优先调用 on_cancel 回调
         - 原实现仅调用 asyncio.Task.cancel，对 to_thread 包装的同步推理无效
@@ -147,15 +156,15 @@ class TaskQueue:
         - asyncio.Task.cancel 作为兜底，确保协程层面也能退出
         """
         self._cancelled_ids.add(task_id)
-        # 先调用 on_cancel 回调，让底层推理线程主动退出
-        on_cancel = self._cancel_callbacks.get(task_id)
-        if on_cancel is not None:
-            try:
-                on_cancel()
-            except Exception as e:
-                logger.warning(f"任务 {task_id} 的 on_cancel 回调异常: {e}", exc_info=True)
 
         if self._current_task_id == task_id and self._current_task and not self._current_task.done():
+            # 仅运行中任务才触发引擎取消回调（排队任务只打标记，见 P0-2 说明）
+            on_cancel = self._cancel_callbacks.get(task_id)
+            if on_cancel is not None:
+                try:
+                    on_cancel()
+                except Exception as e:
+                    logger.warning(f"任务 {task_id} 的 on_cancel 回调异常: {e}", exc_info=True)
             self._current_task.cancel()
             logger.info(f"任务 {task_id} 正在运行，已发送取消信号（on_cancel + Task.cancel）")
             return True
@@ -165,6 +174,15 @@ class TaskQueue:
     def is_cancelled(self, task_id: str) -> bool:
         """检查任务是否已被请求取消"""
         return task_id in self._cancelled_ids
+
+    def is_timed_out(self, task_id: str) -> bool:
+        """检查任务是否因超过 task_timeout 被 worker 强制终止（P0-3）。"""
+        return task_id in self._timed_out_ids
+
+    @property
+    def task_timeout_seconds(self) -> int:
+        """单任务执行超时（秒）。"""
+        return self._task_timeout
 
     # REFACTOR: worker 守护层，捕获 _worker 的意外退出并自动重启 (E4)
     async def _worker_guarded(self):
@@ -220,18 +238,35 @@ class TaskQueue:
             try:
                 coro = coro_factory()
                 self._current_task = asyncio.create_task(coro)
-                # E6: 任务级超时控制，防止卡死 worker
-                await asyncio.wait_for(self._current_task, timeout=self._task_timeout)
+                # P0-2/P0-3：用 asyncio.wait 取代 wait_for 以便区分「超时」与「主动取消」。
+                # 超时：先标记 _timed_out_ids（run_task_with_state 据此记为 failed/超时），
+                # 再调用 on_cancel 让推理线程协作退出，随后取消协程并等待其收尾（含
+                # infer_* 的线程排空），保证上一任务线程真正退出后才进入下一任务。
+                done, _pending = await asyncio.wait({self._current_task}, timeout=self._task_timeout)
+                if not done:
+                    self._timed_out_ids.add(task_id)
+                    logger.error(f"任务 {task_id} 执行超时（{self._task_timeout}s），已强制取消 (E6)")
+                    self._invoke_cancel_callback(task_id, on_cancel, reason="超时")
+                    self._current_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await self._current_task
+                elif self._current_task.cancelled():
+                    logger.info(f"任务 {task_id} 已取消")
+                else:
+                    exc = self._current_task.exception()
+                    if exc is not None:
+                        # E2: 兜底捕获未预期异常，记录后继续处理下一个任务
+                        logger.error(f"任务 {task_id} 执行异常: {exc}", exc_info=exc)
             except asyncio.CancelledError:
-                logger.info(f"任务 {task_id} 已取消")
-                # 取消时已通过 request_cancel 调用过 on_cancel，此处不重复调用
-            except TimeoutError:
-                # asyncio.wait_for 超时抛出 TimeoutError（Python 3.11+），内部 Task 已被取消
-                # REFACTOR [E4-1]: 超时后调用 on_cancel，让底层推理线程主动退出
-                logger.error(f"任务 {task_id} 执行超时（{self._task_timeout}s），已强制取消 (E6)")
-                self._invoke_cancel_callback(task_id, on_cancel, reason="超时")
+                # worker 自身被取消：取消内层任务并等待收尾后再向上传播
+                logger.info(f"任务队列 worker 被取消，停止当前任务 {task_id}")
+                if self._current_task is not None and not self._current_task.done():
+                    self._current_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await self._current_task
+                raise
             except Exception as e:
-                # E2: 兜底捕获未预期异常，记录后继续处理下一个任务
+                # 兜底：任务工厂/调度层自身异常，记录后继续处理下一个任务
                 logger.exception(f"任务 {task_id} 执行异常: {e}")
             finally:
                 self._current_task = None

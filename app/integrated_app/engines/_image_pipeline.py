@@ -4,7 +4,6 @@ Extracted from seedvr2_engine.py as part of structural refactoring
 (phase 2A). Contains image inference and post-processing methods.
 """
 
-import asyncio
 import gc
 import logging
 import os
@@ -116,7 +115,7 @@ class _ImagePipelineMixin(_DiTResidencyMixin):
             self._vram_monitor = VRAMPeakMonitor(device=self.device, enabled=True)
         except Exception:
             self._vram_monitor = None
-        return await asyncio.to_thread(
+        return await self._run_in_thread_with_cancel_drain(
             self._infer_image_impl,
             image_path,
             output_dir,

@@ -9,6 +9,7 @@ fn main() {
                 "retry_start",
                 "get_startup_status",
                 "restart_service",
+                "get_startup_status",
                 "trigger_check_update",
                 "open_update_dialog",
                 "check_update",

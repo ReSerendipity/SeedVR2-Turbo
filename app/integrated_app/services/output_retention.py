@@ -15,8 +15,8 @@ SeedVR2 的推理输出（outputs/image、outputs/video）历史上只增不删�
 - 磁盘水位触发清理（成本治理 P1-1）：当默认输出模板把成品写到
   outputs/ 之外（如 {input_dir}/restored/）时，outputs/ 时间清理
   管不到真实成品落点；此时按 retention.disk_min_free_gb 水位对
-  「历史任务实际输出目录」触发同样的年龄规则清理，删除前经 notify
-  回调广播系统通知。
+  「历史库登记的产物文件」触发同样的年龄规则清理（P2-16：只删登记产物
+  本身，不按目录递归），删除前经 notify 回调广播系统通知。
 
 周期任务由 app_server lifespan 托管；调用方应在无推理任务运行时
 才执行清理（通过 is_busy 回调跳过），避免与活动任务的文件写入竞争。
@@ -262,30 +262,28 @@ def _dir_size(path: str) -> int:
     return total
 
 
-def cleanup_watermark_dirs(
-    output_dirs: Sequence[str],
+def cleanup_watermark_files(
+    output_files: Sequence[str],
     min_free_gb: float,
     max_age_days: int,
     notify: Callable[[str, dict], None] | None = None,
     keep_paths: set[str] | None = None,
 ) -> tuple[int, int]:
-    """磁盘水位触发的任务输出目录清理（成本治理 P1-1）。
+    """磁盘水位触发的**精确文件**清理（成本治理 P1-1；P2-16 收敛为只删登记产物）。
 
-    当默认输出模板把成品写到 outputs/ 之外（如 ``{input_dir}/restored/``）时，
-    outputs/的时间清理覆盖不到真实成品落点。本函数对「历史任务实际输出目录」
-    做水位检查：磁盘剩余空间低于 ``min_free_gb`` 时，仅删除目录内
-    **超过 max_age_days 天**的旧文件（最旧优先），直到回升到水位线或
-    可删文件耗尽——绝不删除新鲜文件，绝不删除目录本身。
+    历史实现接收「输出父目录」并递归删除目录内所有超龄文件——一旦用户把
+    ``output_path_template`` 改成输出到输入目录（如 ``{input_dir}/{input_name}{ext}``），
+    同目录的原始素材会被一并删掉。现在只处理历史库登记过的输出文件路径本身，
+    绝不遍历目录；删除前仍按目录聚合做水位判断与 notify 广播，最旧优先、
+    水位回升即停。
 
     Args:
-        output_dirs: 候选输出目录列表（通常来自历史库输出去重父目录）。
+        output_files: 候选输出文件路径（通常来自 HistoryDB.distinct_output_files）。
         min_free_gb: 磁盘最低剩余空间水位（GB），<=0 时直接跳过。
-        max_age_days: 可删除文件的最低年龄（天），<=0 时直接跳过
-            （水位清理复用年龄规则圈定受害者，避免误删新产物）。
-        notify: 删除前回调 ``notify(dir, info)``，info 含 free_gb /
-            min_free_gb / candidate_files / candidate_bytes，用于广播
-            系统通知；异常由本函数吞掉，不影响清理。
-        keep_paths: 豁免路径集合（数据治理 P1-5：pinned 记录的输出文件）。
+        max_age_days: 可删除文件的最低年龄（天），<=0 时直接跳过。
+        notify: 删除前回调 ``notify(dir, info)``，info 含 free_gb / min_free_gb /
+            candidate_files / candidate_bytes；异常由本函数吞掉。
+        keep_paths: 豁免路径集合（pinned）。
 
     Returns:
         (删除文件数, 释放字节数) 元组。
@@ -295,42 +293,38 @@ def cleanup_watermark_dirs(
     cutoff = time.time() - max_age_days * _SECONDS_PER_DAY
     keep_set = _normalize_keep_paths(keep_paths)
 
+    by_dir: dict[str, list[tuple[float, int, str]]] = {}
+    seen: set[str] = set()
+    for raw in output_files:
+        if not raw or not isinstance(raw, str):
+            continue
+        norm = os.path.normcase(os.path.abspath(raw))
+        if norm in seen or norm in keep_set:
+            continue
+        seen.add(norm)
+        if os.path.basename(raw) in _PLACEHOLDER_FILES:
+            continue
+        try:
+            if not os.path.isfile(raw):
+                continue
+            stat = os.stat(raw)
+        except OSError:
+            continue
+        if stat.st_mtime >= cutoff:
+            continue  # 新文件永不删除
+        by_dir.setdefault(os.path.dirname(raw) or ".", []).append((stat.st_mtime, stat.st_size, raw))
+
     removed_files = 0
     freed_bytes = 0
-    seen: set[str] = set()
-
-    for raw_dir in output_dirs:
-        if not raw_dir or raw_dir in seen:
-            continue
-        seen.add(raw_dir)
-        if not os.path.isdir(raw_dir):
-            continue
-
+    for dir_path, candidates in by_dir.items():
         try:
-            free_gb = shutil.disk_usage(raw_dir).free / _GB
+            free_gb = shutil.disk_usage(dir_path).free / _GB
         except OSError:
             continue
         if free_gb >= min_free_gb:
             continue
 
-        # 圈定受害者：仅超龄文件（pinned 豁免），最旧优先
-        candidates: list[tuple[float, int, str]] = []
-        for root, _dirs, files in os.walk(raw_dir):
-            for name in files:
-                if name in _PLACEHOLDER_FILES:
-                    continue
-                path = os.path.join(root, name)
-                try:
-                    stat = os.stat(path)
-                except OSError:
-                    continue
-                if stat.st_mtime < cutoff and os.path.normcase(os.path.abspath(path)) not in keep_set:
-                    candidates.append((stat.st_mtime, stat.st_size, path))
-        if not candidates:
-            logger.debug(f"水位清理：{raw_dir} 低于水位 {min_free_gb:.1f}GB 但无超龄文件可删")
-            continue
-        candidates.sort()
-
+        candidates.sort()  # 最旧优先
         info = {
             "free_gb": round(free_gb, 2),
             "min_free_gb": min_free_gb,
@@ -340,7 +334,7 @@ def cleanup_watermark_dirs(
         }
         if notify is not None:
             try:
-                notify(raw_dir, info)
+                notify(dir_path, info)
             except Exception as e:  # noqa: BLE001 — 通知失败不影响清理
                 logger.warning(f"水位清理通知回调失败: {e}")
 
@@ -358,13 +352,13 @@ def cleanup_watermark_dirs(
             # 每删一个即复查水位（disk_usage 为廉价系统调用），
             # 回升即停——少删一个是一个，大文件场景尤其重要
             try:
-                if shutil.disk_usage(raw_dir).free / _GB >= min_free_gb:
+                if shutil.disk_usage(dir_path).free / _GB >= min_free_gb:
                     break
             except OSError:
                 break
         if dir_removed:
             logger.info(
-                f"水位清理（{raw_dir}）: 删除 {dir_removed} 个超龄文件，"
+                f"水位清理（{dir_path}）: 删除 {dir_removed} 个超龄登记产物，"
                 f"释放 {dir_freed / (1024 * 1024):.1f}MB"
                 f"（水位 {min_free_gb:.1f}GB，仅删 mtime 早于 {max_age_days} 天的文件）"
             )
@@ -379,12 +373,12 @@ async def periodic_output_cleanup(
     interval_seconds: int,
     is_busy: Callable[[], bool] | None = None,
     watermark_min_free_gb: float = 0.0,
-    list_output_dirs: Callable[[], Awaitable[list[str]]] | None = None,
+    list_output_files: Callable[[], Awaitable[list[str]]] | None = None,
     notify: Callable[[str, dict], None] | None = None,
     keep_paths_provider: Callable[[], Awaitable[set[str]]] | None = None,
     notify_plan: Callable[[list[str]], None] | None = None,
 ) -> None:
-    """周期执行 outputs 清理 + 输出目录水位清理的后台任务（由 lifespan 创建与取消）。
+    """周期执行 outputs 清理 + 登记产物水位清理的后台任务（由 lifespan 创建与取消）。
 
     Args:
         outputs_dir: 输出根目录。
@@ -395,7 +389,8 @@ async def periodic_output_cleanup(
             避免与活动任务的临时帧写入竞争。
         watermark_min_free_gb: 输出目录水位清理阈值（GB），<=0 时禁用水位清理
             （成本治理 P1-1：覆盖默认模板写到 outputs/ 之外的成品落点）。
-        list_output_dirs: 异步回调，返回历史任务实际输出目录列表（水位清理范围）。
+        list_output_files: 异步回调，返回历史库登记的输出**文件路径**列表
+            （水位清理候选集；P2-16 起只删登记产物本身，不再按目录递归）。
         notify: 水位清理删除前通知回调（如经全局 SSE event_bus 广播系统通知）。
         keep_paths_provider: 异步回调，返回本轮清理的豁免路径集合
             （数据治理 P1-5：pinned 记录的输出文件）；失败时本轮不豁免。
@@ -436,13 +431,13 @@ async def periodic_output_cleanup(
         except Exception as e:
             logger.warning(f"outputs 周期清理失败: {e}")
 
-        # 水位清理：复用年龄规则圈定受害者（max_age_days<=0 时 cleanup 内部直接跳过）
-        if watermark_min_free_gb > 0 and list_output_dirs is not None:
+        # 水位清理：只处理历史库登记的产物文件（P2-16），max_age_days<=0 时内部直接跳过
+        if watermark_min_free_gb > 0 and list_output_files is not None:
             try:
-                dirs = await list_output_dirs()
-                if dirs:
+                files = await list_output_files()
+                if files:
                     await asyncio.to_thread(
-                        cleanup_watermark_dirs, dirs, watermark_min_free_gb, max_age_days, notify, keep_paths
+                        cleanup_watermark_files, files, watermark_min_free_gb, max_age_days, notify, keep_paths
                     )
             except asyncio.CancelledError:
                 raise
