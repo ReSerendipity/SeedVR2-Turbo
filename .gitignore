@@ -64,6 +64,13 @@ model/*.pt
 data/provenance/
 data/uploads/*
 !data/uploads/.gitkeep
+# E2E 许可接受记录（运行时产物，不入库）
+data/licenses/*
+!data/licenses/.gitkeep
+
+# B19 修复前低码率代理（运行时产物，不入库）
+data/proxies/*
+!data/proxies/.gitkeep
 outputs/*
 !outputs/.gitkeep
 logs/*
