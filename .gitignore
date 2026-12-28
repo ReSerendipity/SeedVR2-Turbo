@@ -87,8 +87,6 @@ data/*.db.bak-v*
 
 # IDE
 .vscode/
-.idea/
-.idea/workspace.xml
 *.swp
 *.swo
 
