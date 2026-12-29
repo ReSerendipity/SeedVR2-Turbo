@@ -1395,7 +1395,8 @@ tomlkit==0.15.3 \
     --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1 \
     --hash=sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81
     # via kernels
-torch==2.13.0+cu132
+torch==2.13.0+cu132 \
+    --hash=sha256:4c1800e216b46bae03483bc94dd73a23ea43c265ab51f865e28070ca045d10a8
     # via
     #   rotary-embedding-torch
     #   seedvr2-turbo
