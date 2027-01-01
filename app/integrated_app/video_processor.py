@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,6 +64,64 @@ _FFMPEG_VERSION_CACHE: dict[str, str] = {}
 # 非 Windows 平台视图缺失该属性（CI 在 ubuntu 上按 linux 平台跑 mypy 会报
 # attr-defined，债务基线零容忍），故用 getattr 动态取、模块级声明一次。
 _SUBPROCESS_NO_WINDOW_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+def allowed_media_roots(config: dict | None) -> list[Path]:
+    """从应用配置构建输入媒体允许根目录列表（根目录白名单）。
+
+    与 scan-folder / file_path / download 等同源：``runtime.security.allowed_base_dirs``
+    叠加默认的 outputs/ 与 data/uploads/，供 ``FFmpegWrapper.get_video_info`` 在触碰
+    文件系统 / 启动 ffprobe 前做规范化后的根目录白名单校验。
+
+    Args:
+        config: 应用配置字典（可为 None，退回默认白名单）。
+
+    Returns:
+        list[Path]: 已 resolve 的允许根目录绝对路径列表。
+    """
+    from app.integrated_app.security.path_guard import build_default_path_guard
+
+    security_cfg = ((config or {}).get("runtime", {}) or {}).get("security", {}) or {}
+    allowed_dirs = security_cfg.get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    return build_default_path_guard(os.getcwd(), list(allowed_dirs)).allowed_dirs
+
+
+def _resolve_media_input_path(video_path: str, allowed_roots: Sequence[str | Path] | None = None) -> str | None:
+    """规范化视频输入路径并按根目录白名单校验（py/path-injection / command-line-injection）。
+
+    仅当路径是已存在的普通文件、且（提供 ``allowed_roots`` 时）解析后落在任一允许根目录内，
+    才返回规范化后的绝对路径字符串；规范化后的绝对路径也不可能以 ``-`` 开头被 ffprobe 当作选项。
+
+    Args:
+        video_path: 待校验的视频文件路径。
+        allowed_roots: 允许的根目录列表；None 时只做规范化与存在性校验（内部/测试调用路径）。
+
+    Returns:
+        规范化绝对路径字符串；校验失败返回 None。
+    """
+    if not isinstance(video_path, str) or not video_path.strip():
+        return None
+    if "\x00" in video_path or any(ord(c) < 32 for c in video_path):
+        return None
+    try:
+        resolved = Path(video_path).resolve()
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_file():
+        return None
+    if allowed_roots is not None:
+        safe = False
+        for root in allowed_roots:
+            try:
+                base = Path(root).resolve()
+            except (OSError, ValueError):
+                continue
+            if resolved == base or base in resolved.parents:
+                safe = True
+                break
+        if not safe:
+            return None
+    return str(resolved)
 
 
 def get_ffmpeg_version(ffmpeg_path: str | None = None) -> str:
@@ -173,10 +231,19 @@ class FFmpegWrapper:
         except Exception:
             return False
 
-    def get_video_info(self, video_path: str) -> VideoInfo | None:
-        """获取视频信息"""
-        if not os.path.exists(video_path):
-            logger.error(f"视频文件不存在: {video_path}")
+    def get_video_info(self, video_path: str, allowed_roots: Sequence[str | Path] | None = None) -> VideoInfo | None:
+        """获取视频信息（路径规范化 + 根目录白名单校验后调用 ffprobe）。
+
+        Args:
+            video_path: 视频文件路径。
+            allowed_roots: 允许的根目录白名单；提供时规范化后不在任一目录内直接拒绝。
+
+        Returns:
+            视频信息；文件不存在 / 不在允许目录 / ffprobe 解析失败返回 None。
+        """
+        safe_path = _resolve_media_input_path(video_path, allowed_roots)
+        if safe_path is None:
+            logger.error("视频文件不存在或不在允许的目录范围内")
             return None
 
         try:
@@ -188,7 +255,7 @@ class FFmpegWrapper:
                 "json",
                 "-show_format",
                 "-show_streams",
-                video_path,
+                safe_path,
             ]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
 
@@ -228,7 +295,7 @@ class FFmpegWrapper:
             duration = float(data.get("format", {}).get("duration", 0))
 
             return VideoInfo(
-                path=video_path,
+                path=safe_path,
                 width=int(video_stream.get("width", 0)),
                 height=int(video_stream.get("height", 0)),
                 fps=fps,

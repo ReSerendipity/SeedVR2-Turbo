@@ -430,8 +430,12 @@ class TestS4Gate:
     def test_style_src_keeps_self_and_font_domain(self, client):
         """字体菜单按需插入 Google Fonts 样式表，收紧时不得误删该源（S3 决策 D22）"""
         header_style_src = _style_src_of(client.get("/").headers.get("content-security-policy", ""))
-        assert "'self'" in header_style_src
-        assert "https://fonts.googleapis.com" in header_style_src
+        # 按 CSP source 逐项精确比对（列表成员判断），不使用域名子串包含判断
+        style_sources = header_style_src.split()
+        assert "'self'" in style_sources
+        assert any(
+            source == "https://fonts.googleapis.com" for source in style_sources
+        ), f"style-src 必须保留字体源 https://fonts.googleapis.com：{header_style_src}"
 
     def test_style_src_negative_control(self):
         """负控：判定谓词对「放回 unsafe-inline」的 CSP 必须判红，否则上面的绿是空转"""

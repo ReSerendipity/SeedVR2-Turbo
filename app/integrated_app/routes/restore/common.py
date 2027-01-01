@@ -289,6 +289,11 @@ def validate_local_media_files(media_files: Sequence[tuple[str, str | None]], co
     security_cfg = (config.get("runtime", {}) or {}).get("security", {}) or {}
     max_image_size = int(security_cfg.get("max_upload_image_mb", 50) or 50) * 1024 * 1024
     max_video_size = int(security_cfg.get("max_upload_video_mb", 500) or 500) * 1024 * 1024
+    # 路径规范化 + 根目录白名单校验（py/path-injection）：入口层虽已对 file_path / folder_path
+    # 做过 PathGuard，但 folder 遍历可能带出指向白名单外的符号链接，且本函数被多个入口复用；
+    # 故在真正读取文件（getsize/open）前，以同一份 runtime.security.allowed_base_dirs 再守一次。
+    allowed_dirs = security_cfg.get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    path_guard = build_default_path_guard(os.getcwd(), list(allowed_dirs))
 
     for path, media_type in media_files:
         # 调用方可能只给出路径（类型待推断）：按扩展名补齐，仍无法识别则拒绝
@@ -297,7 +302,14 @@ def validate_local_media_files(media_files: Sequence[tuple[str, str | None]], co
             raise HTTPException(status_code=400, detail=f"不支持的文件类型: {os.path.basename(path)}")
 
         try:
-            size = os.path.getsize(path)
+            resolved_path = Path(path).resolve()
+        except (OSError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=f"无法解析文件路径: {path}: {e}") from e
+        if not path_guard.is_safe_path(resolved_path):
+            raise HTTPException(status_code=403, detail="不允许访问该路径（不在允许的目录范围内）")
+
+        try:
+            size = os.path.getsize(resolved_path)
         except OSError as e:
             raise HTTPException(status_code=400, detail=f"无法读取文件大小: {path}: {e}") from e
 
@@ -309,7 +321,7 @@ def validate_local_media_files(media_files: Sequence[tuple[str, str | None]], co
             )
 
         try:
-            with open(path, "rb") as f:
+            with open(resolved_path, "rb") as f:
                 header = f.read(32)
         except OSError as e:
             raise HTTPException(status_code=400, detail=f"无法读取文件内容: {path}: {e}") from e
