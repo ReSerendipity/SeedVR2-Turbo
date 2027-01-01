@@ -100,7 +100,7 @@ export class HistoryPage extends BasePage {
     // Wait for the clear-history options modal (dynamically created, id #clearHistoryModal)
     await this.clearHistoryModal.waitFor({ state: 'visible', timeout: 5000 });
     // Confirm in the modal
-    const confirmBtn = this.page.locator('#btnDoClearHistory');
+    const confirmBtn = this.clearHistoryModal.locator('[data-clear-ok]');
     await confirmBtn.click();
     await this.page.waitForLoadState('networkidle');
   }

@@ -67,7 +67,10 @@ jobs:
             # --no-deps：锁文件已全量钉版（含传递依赖），跳过依赖解析；
             # 注意它并不能跳过哈希校验——pip 仍会逐包下载校验 --hash，
             # 因此本 job 必须跑在与锁一致的 windows 平台（2026-08-30 ubuntu 实测必红）
-            pip-audit -r requirements-lock.txt --no-deps || exit 1
+            # 已接受风险：CVE-2026-137940（pillow 13.0.0，OSV 无修复版本，last_affected=13.0.0，
+            # PyPI 最新即 13.0.0）；仓内 ImageMath 0 命中、不解析不可信 TIFF。
+            # 豁免登记 issue #240；复审截止 2027-03-31，Pillow 发修复版即注销。
+            pip-audit -r requirements-lock.txt --no-deps --ignore-vuln CVE-2026-137940 || exit 1
           elif [ -f requirements.txt ]; then
             pip-audit -r requirements.txt || exit 1
           else
