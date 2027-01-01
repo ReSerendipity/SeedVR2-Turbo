@@ -15,12 +15,12 @@
     "screenshots": "node capture-screenshots.js"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.1",
-    "@types/node": "^26.6.6",
-    "axe-core": "^4.14.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "axe-core": "^4.14.1",
     "eslint": "^9.39.5",
     "globals": "^16.5.0",
-    "jsdom": "^30.1.3",
+    "jsdom": "^31.0.1",
     "stylelint": "^16.26.1",
     "typescript": "^5.7.0"
   }
