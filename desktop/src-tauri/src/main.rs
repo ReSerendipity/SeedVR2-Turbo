@@ -4,6 +4,7 @@
 mod config;
 mod crash_report;
 mod drag_drop;
+mod family_update;
 mod health_check;
 mod notification;
 mod port_manager;
@@ -183,8 +184,19 @@ fn start_watchdog(app: AppHandle, state: Arc<PythonState>) {
                             let mut proc = state.process.lock().unwrap();
                             proc.mark_running();
                         }
-                        navigate_to_app(&app, new_port);
-                        emit_startup_status(&app, "已恢复", None);
+                        // 已在后端页面时刷新当前 URL（保留 path/hash 模式），不强制跳回首页丢失工作上下文；
+                        // 若当前仍在启动页则导航到应用入口。
+                        if let Some(win) = app.get_webview_window(window::MAIN_LABEL) {
+                            let on_backend = win.url().map(|u| u.host_str() == Some("127.0.0.1")).unwrap_or(false);
+                            if on_backend {
+                                emit_startup_status(&app, "后端服务已恢复，正在刷新页面...", None);
+                                let _ = win.eval("window.location.reload();");
+                            } else {
+                                navigate_to_app(&app, new_port);
+                            }
+                        } else {
+                            navigate_to_app(&app, new_port);
+                        }
                     }
                 } else {
                     emit_startup_status(
@@ -256,6 +268,14 @@ fn open_update_dialog(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 打开日志目录（设置页「桌面」分区入口；与托盘菜单「打开日志目录」同一目标目录）。
+#[tauri::command]
+fn open_log_dir(app: AppHandle) -> Result<(), String> {
+    let log_dir = app.state::<Arc<AppPaths>>().log_dir.clone();
+    std::fs::create_dir_all(&log_dir).map_err(|e| format!("创建日志目录失败: {e}"))?;
+    open::that(&log_dir).map_err(|e| format!("打开日志目录失败: {e}"))
+}
+
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle().clone();
 
@@ -283,6 +303,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 全局状态
     let python_state = Arc::new(PythonState {
         process: std::sync::Mutex::new(PythonProcess::new(runtime_dir, app_dir, log_dir)),
+        last_startup_status: std::sync::Mutex::new(None),
     });
     app.manage(python_state.clone());
     app.manage(Arc::new(updater::UpdateState::new()));
@@ -467,6 +488,23 @@ impl log::Log for DualLogger {
     }
 }
 
+/// 供 log::set_boxed_logger 使用的 Arc 包装：LOGGER 需持有同一 Arc 以在换载前关闭文件句柄
+struct SharedLogger(Arc<DualLogger>);
+
+impl log::Log for SharedLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        self.0.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record) {
+        self.0.log(record);
+    }
+
+    fn flush(&self) {
+        self.0.flush();
+    }
+}
+
 /// 全局日志器引用（供换载前关闭文件句柄：app 目录整体重命名时不能握有 app\logs 内的句柄）
 static LOGGER: OnceLock<Arc<DualLogger>> = OnceLock::new();
 
@@ -495,7 +533,7 @@ fn init_logging() {
         path: std::sync::Mutex::new(Some(file)),
     });
     let _ = LOGGER.set(logger.clone());
-    if let Err(e) = log::set_boxed_logger(Box::new(logger)) {
+    if let Err(e) = log::set_boxed_logger(Box::new(SharedLogger(logger.clone()))) {
         eprintln!("日志初始化失败: {e}");
     }
     let level = std::env::var("RUST_LOG")
@@ -525,9 +563,11 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             retry_start,
+            python_process::get_startup_status,
             restart_service,
             trigger_check_update,
             open_update_dialog,
+            open_log_dir,
             updater::check_update,
             updater::start_update,
             updater::get_update_state,
@@ -545,10 +585,14 @@ fn main() {
             window::window_request_close,
             window::window_toggle_fullscreen,
             window::window_is_fullscreen,
+            drag_drop::register_dragged_path,
+            drag_drop::inspect_dropped_paths,
+            drag_drop::get_dragged_file_size,
             drag_drop::read_dragged_file,
             config::get_app_config,
             config::set_notification_sound,
             config::set_close_to_tray,
+            config::set_auto_check_update,
         ])
         .on_window_event({
             let debounce = Arc::new(WindowSaveDebounce(AtomicU64::new(0)));
@@ -582,12 +626,20 @@ fn main() {
                         // Toast/托盘激活回前台时恢复任务栏可见
                         let _ = win.set_skip_taskbar(false);
                     }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        // Tauri 2 主窗口拖放由窗口层派发（WindowEvent::DragDrop），
+                        // 在此登记文件白名单（read_dragged_file 权限边界，Issue #227）
+                        if win.label() == window::MAIN_LABEL {
+                            app.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
+                        }
+                    }
                     _ => {}
                 }
             }
         })
         .on_webview_event(|webview, event| {
-            // 拖放进入应用时登记文件白名单（read_dragged_file 权限边界）
+            // 保留 WebView 层派发兜底（与 on_window_event 的 WindowEvent::DragDrop 重复登记
+            // 对 HashSet 无副作用）；Tauri 2.11 主窗口实际走窗口层，见 Issue #227
             if let WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 webview.state::<drag_drop::DraggedFiles>().allow_paths(paths.clone());
             }

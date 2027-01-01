@@ -1,64 +1,48 @@
 # 升级与回滚
 
-便携离线分卷包的版本升级与手工回滚指南。所有历史 Release 均长期保留，且每个 Release 自带 `SHA256SUMS.txt` 完整性清单。
+当前对外分发为 **Windows 单文件安装器** `SeedVR2-Setup-vX.Y.Z.exe`（见 [Releases 页面](https://github.com/ReSerendipity/SeedVR2-Turbo/releases)）。本页说明升级、回滚与下载校验；历史 Release 资产长期保留、不可变（已发布资产不覆盖）。
 
-## 就地升级
+## 应用内更新
 
-1. 到 [Releases 页面](https://github.com/ReSerendipity/SeedVR2-Turbo/releases) 下载新版的全部分卷（`.zip.001/.002 …`）+ `manifest.json` + `SHA256SUMS.txt` + 两个 `.ps1` 脚本，放进**同一个文件夹**；
-2. 双击运行 `unpack_portable_bundle.ps1`（或 `powershell -ExecutionPolicy Bypass -File .\unpack_portable_bundle.ps1`）；
-3. 解包器会先逐卷校验 SHA256，再覆盖式解压到该目录下的 `SeedVR2-Portable\`，并自动离线重装 torch。
+桌面应用启动后会检查 GitHub 上的新版本（semver 比较），发现更新时下载 `SeedVR2-Setup-vX.Y.Z.exe`，先做 SHA256 校验，再静默覆盖安装并自动重启。
 
-**哪些数据会保留、哪些会被覆盖：**
+## 手动升级（覆盖安装）
 
-| 内容 | 升级后 |
-|---|---|
-| 历史记录（`data\`）、修复输出（`outputs\`）、日志 | ✅ 保留 |
-| 应用代码、Python 运行时、torch、模型 | 🔄 替换为新版本 |
-| `config.yaml`（应用配置） | ⚠️ **被默认配置覆盖**——升级前请备份你改过的配置项，升级后合并回去 |
+1. 到 [Releases 页面](https://github.com/ReSerendipity/SeedVR2-Turbo/releases) 下载最新版 `SeedVR2-Setup-vX.Y.Z.exe` 与同名校验文件 `SeedVR2-Setup-vX.Y.Z.exe.sha256`；
+2. 先按下文「验证下载完整性」比对 SHA256；
+3. 双击运行安装包：安装器会自动关闭运行中的 SeedVR2、覆盖安装，安装完成后自动重启应用。
 
-::: tip 只重下变化的组件
-对照 Release 页的资产清单，没变的组件可以不下载，解包时用参数跳过，例如只更 core 与模型：
+**覆盖安装会保留**：模型权重、已安装的推理运行环境、用户配置（`config.yaml` 会在覆盖前备份、安装后还原）与历史记录；**应用本体**（桌面壳与内置应用数据）替换为新版本。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\unpack_portable_bundle.ps1 -Component core,model-shared,model-fp8
-```
-
-下载有疑问时可先加 `-VerifyOnly`：只校验分卷完整性，不解压落盘。
+::: tip 自动更新失败
+检查网络与磁盘空间后重试；也可以直接下载当前版本完整安装包覆盖安装。
 :::
 
-## 回滚（降级到旧版本）
+## 回滚（回到旧版本）
 
-没有自动回滚通道，手工步骤：
+没有自动回滚通道；当前为完整安装包覆盖安装，已不再提供增量包自动回滚。
 
-1. 在 Releases 页找到旧版本 tag，下载该 Release 的全部分卷；
-2. 解包到一个**新的独立文件夹**（不要在现有目录上直接覆盖降级，避免新旧文件混布）；
-3. 需要迁移数据时，把旧目录的 `data\` 与 `outputs\` 拷贝进新目录，`config.yaml` 逐项核对后合并；
-4. 双击新目录的 `start-portable.bat` 验证可用后，再删除或归档不再使用的版本目录。
+1. 在 Releases 页面找到要回到的旧版本 tag，下载该版本的 `SeedVR2-Setup-vX.Y.Z.exe`；
+2. 先备份数据目录中的 `data\history.db`（新版可能以增量迁移方式升级过数据库，**降级后旧版不保证能读新库**）；
+3. 运行旧版安装包覆盖安装，完成后启动旧版本并确认可用。
 
 ::: warning 降级兼容性
-新版会以增量迁移方式升级历史数据库；**从新版降回旧版**时数据库不保证向后兼容，回滚前建议先备份 `data\history.db`。
+从新版降回旧版时数据库不保证向后兼容，回滚前务必先备份 `data\history.db`；历史 Release 资产不可变，可随时回下载。
 :::
 
 ## 验证下载完整性
 
-每个 Release 附带 `SHA256SUMS.txt`（部分 Release 另有 GPG 签名 `SHA256SUMS.gpg`）：
+每个 Release 的安装器资产都附带同名校验文件 `SeedVR2-Setup-vX.Y.Z.exe.sha256`（内容为 SHA-256 十六进制值 + 两个空格 + 安装包文件名）。在下载文件所在目录用 PowerShell 比对：
 
 ```powershell
-# PowerShell（把清单和分卷放在同一目录）
-Get-Content SHA256SUMS.txt | ForEach-Object {
-  $h, $n = $_ -split '\s+', 2
-  if ((Get-FileHash $n.Trim('*') -Algorithm SHA256).Hash -ne $h.ToUpper()) { "FAIL  $n" } else { "OK    $n" }
-}
+$exe = '.\SeedVR2-Setup-vX.Y.Z.exe'
+$expected = (Get-Content "$exe.sha256" -Raw).Trim().Split(' ')[0].ToUpperInvariant()
+$actual   = (Get-FileHash $exe -Algorithm SHA256).Hash
+if ($actual -eq $expected) { "OK   $exe" } else { "FAIL $exe" }
 ```
 
-解包脚本本身也会在解压前强制逐卷校验——校验不通过会拒绝继续。
+安装器内嵌的更新链路在覆盖安装前也会校验 SHA256，校验不通过会拒绝继续。
 
-部分 Release 另带 GPG 分离签名 `SHA256SUMS.gpg`（自签名密钥配置后起），可进一步确认校验清单本身可信（Git Bash / WSL / Linux）：
-
-```bash
-sha256sum -c SHA256SUMS.txt
-gpg --import release-signing-key.asc   # 公钥：<https://github.com/ReSerendipity/SeedVR2-Turbo/raw/main/website/docs/guide/release-signing-key.asc>
-gpg --verify SHA256SUMS.gpg SHA256SUMS.txt
-```
-
-`gpg` 输出 `Good signature from "SeedVR2 Release Signing"` 且指纹与公钥文件一致即通过（信任网警告可忽略，公钥来源以本仓库为准）。
+::: info 关于 GPG 分离签名
+GPG 分离签名（`SHA256SUMS.gpg`）已于 2026-10-18 退出发布链路，当前 Release 不再提供该文件；下载完整性以随附的 `.exe.sha256` 校验文件与安装器自身校验为准。历史便携分卷包（旧版本 Release）曾附带 `SHA256SUMS.txt`，仅对应那一批旧资产、不再更新。
+:::

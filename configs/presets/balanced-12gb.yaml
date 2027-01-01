@@ -1,0 +1,10 @@
+# SVR-10 预设：均衡（默认，12GB 级）
+model:
+  default_size: 3b
+  default_precision: fp16
+  auto_load: true
+inference:
+  batch_size: 1
+runtime:
+  task:
+    queue_maxsize: 32

@@ -19,6 +19,7 @@ API 端点：
 所属项目：SeedVR2 (SeedVR2 视频/图像修复工具)
 """
 
+import asyncio
 import logging
 import os
 
@@ -150,6 +151,8 @@ async def get_history(
     search: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    order_by: str = Query("created_at", description="排序字段：created_at / processing_time / id"),
+    order_dir: str = Query("desc", pattern="^(asc|desc)$", description="排序方向：asc / desc"),
 ):
     """获取历史记录列表（JSON 格式）。
 
@@ -161,6 +164,8 @@ async def get_history(
     - search (optional): 全文搜索关键词
     - page (optional): 页码，默认 1，最小 1
     - page_size (optional): 每页条数，默认 20，范围 1-100
+    - order_by (optional): 排序字段，默认 created_at（白名单在 DB 层校验，非法值回落默认）
+    - order_dir (optional): 排序方向，默认 desc；搜索路径固定按相关时间倒序
 
     返回格式（JSON）：
     {
@@ -178,6 +183,8 @@ async def get_history(
         search: 搜索关键词。
         page: 页码。
         page_size: 每页条数。
+        order_by: 排序字段。
+        order_dir: 排序方向。
 
     Returns:
         包含历史记录和分页信息的字典。
@@ -186,7 +193,12 @@ async def get_history(
         records, total = await history_db.search_records(query=search, limit=page_size, offset=(page - 1) * page_size)
     else:
         records, total = await history_db.get_records(
-            task_type=task_type, status=status, limit=page_size, offset=(page - 1) * page_size
+            task_type=task_type,
+            status=status,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+            order_by=order_by,
+            order_dir=order_dir.upper(),
         )
 
     # 清理已被 retention 策略删除的输出文件引用：记录仍在但文件已不存在时，
@@ -196,6 +208,7 @@ async def get_history(
             r.output_file = ""
 
     return {
+        "success": True,
         "records": [vars(r) for r in records],
         "total": total,
         "page": page,
@@ -221,7 +234,49 @@ async def get_statistics(history_db: HistoryDB = Depends(get_history_db)):
     Returns:
         统计数据字典。
     """
-    return await history_db.get_statistics()
+    # P3-c：成功响应统一带 success=true（增量字段，保持既有顶层字段不变以兼容前端）
+    return {"success": True, **(await history_db.get_statistics())}
+
+
+@router.get("/{record_id}/thumb")
+async def get_history_thumbnail(
+    record_id: int,
+    size: int = 240,
+    history_db: HistoryDB = Depends(get_history_db),
+    config: dict = Depends(get_config),
+):
+    """§8.11 历史记录缩略图端点（避免列表直连原图）。
+
+    按 ``size``（64–512，默认 240）生成/复用缓存缩略图 JPEG，存放在
+    ``data/proxies/thumbs/``（与原始 uploads 清理解耦，按 outputs 保留天数清理）。
+    图片走 Pillow，视频抽首帧走 ffmpeg；生成失败返回 404，由前端回退占位图标。
+
+    API 端点：GET /api/system/history/{record_id}/thumb?size=240
+    """
+    from app.integrated_app.services.input_proxy import ensure_thumbnail
+
+    size = max(64, min(512, size))
+    record = await history_db.get_record(record_id)
+    if not record or not record.output_file:
+        raise HTTPException(status_code=404, detail="记录或产物不存在")
+    src = record.output_file
+    if not await asyncio.to_thread(os.path.isfile, src):
+        raise HTTPException(status_code=404, detail="产物文件不存在")
+
+    allowed_dirs = config.get("runtime", {}).get("security", {}).get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    path_guard = build_default_path_guard(os.getcwd(), allowed_dirs)
+    if not path_guard.is_safe_path(src):
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+
+    thumb = await asyncio.to_thread(ensure_thumbnail, record_id, src, record.task_type, size)
+    if not thumb or not os.path.isfile(thumb):
+        raise HTTPException(status_code=404, detail="缩略图不可用")
+    if not path_guard.is_safe_path(thumb) and not build_default_path_guard(os.getcwd(), ["data/proxies/"]).is_safe_path(
+        thumb
+    ):
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+    # private + no-cache 配合 FileResponse 自带 ETag：每次列表渲染轻量重验证即可获得最新缩略图
+    return FileResponse(path=thumb, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
 
 @router.get("/{record_id}/download")
@@ -424,6 +479,7 @@ async def pin_history_record(
 async def clear_history(
     before_date: str | None = None,
     status: str | None = None,
+    record_ids: list[int] = Query(default=[], description="仅清除这些记录（历史页「删除所选」）"),
     hard: bool = Query(False, description="True=物理删除(连带清理文件)；默认 False=软删除进回收站"),
     history_db: HistoryDB = Depends(get_history_db),
     config: dict = Depends(get_config),
@@ -438,18 +494,30 @@ async def clear_history(
     查询参数：
     - before_date (optional): 清除此日期之前的记录。
     - status (optional): 仅清除指定状态的记录（如 "failed"、"cancelled"）。
+    - record_ids (optional): 仅清除这些记录；给出时忽略 before_date/status。
     - hard (bool, 默认 false): True=物理删除（不可恢复）。
 
     Returns:
         {"deleted_count": int, "removed_files": int, "mode": "recycled"|"hard"}
     """
+    if record_ids:
+        if hard:
+            records = [r for r in [await history_db.get_record(i) for i in record_ids] if r]
+            count = 0
+            for record in records:
+                if record.id is not None and await history_db.delete_record(record.id, soft=False):
+                    count += 1
+            removed_files = await remove_record_artifacts(records, history_db, config)
+            return {"success": True, "deleted_count": count, "removed_files": removed_files, "mode": "hard"}
+        count = await history_db.soft_delete_records(record_ids)
+        return {"success": True, "deleted_count": count, "removed_files": 0, "mode": "recycled"}
     if hard:
         records = await history_db.get_records_filtered(before_date, status=status)
         count = await history_db.clear_records(before_date, status=status, soft=False)
         removed_files = await remove_record_artifacts(records, history_db, config)
-        return {"deleted_count": count, "removed_files": removed_files, "mode": "hard"}
+        return {"success": True, "deleted_count": count, "removed_files": removed_files, "mode": "hard"}
     count = await history_db.clear_records(before_date, status=status, soft=True)
-    return {"deleted_count": count, "removed_files": 0, "mode": "recycled"}
+    return {"success": True, "deleted_count": count, "removed_files": 0, "mode": "recycled"}
 
 
 @router.get("/recycle")
@@ -461,6 +529,7 @@ async def list_recycle(
     """GET /api/system/history/recycle — 列出回收站（已软删除的记录）。"""
     records, total = await history_db.list_deleted_records(limit=page_size, offset=(page - 1) * page_size)
     return {
+        "success": True,
         "records": [vars(r) for r in records],
         "total": total,
         "page": page,
@@ -478,7 +547,7 @@ async def restore_recycle(
     if not record_ids:
         raise HTTPException(status_code=400, detail="record_ids required")
     count = await history_db.restore_records(record_ids)
-    return {"restored": count}
+    return {"success": True, "restored": count}
 
 
 @router.delete("/recycle/purge")
@@ -488,4 +557,4 @@ async def purge_recycle(
 ):
     """DELETE /api/system/history/recycle/purge — 彻底清理回收站中超期记录。"""
     count = await history_db.purge_deleted_records(keep_days)
-    return {"purged": count}
+    return {"success": True, "purged": count}

@@ -13,10 +13,13 @@
    （值原样照抄是「视觉行为不变」的可执行证据，防止后续清理时误删声明）；
 4. 闸门：`style-src` 已在 meta 与响应头两侧同步去掉 `'unsafe-inline'`（2026-11-09 决策），
    用例锁定「两侧都不许放回」+「script-src 的 nonce/回退语义未被顺带改动」+「字体域仍在」；
-   `desktop/src/desktop-bridge.js` 的更新弹窗仍用 20 处内联 style（该文件超出本单允许改动
-   清单），以 strict-xfail 用例挂账：迁移它之后用例会 XPASS 判红，提示删标记。
+   `desktop/src/desktop-bridge.js` 的内联 style 属性在 2026-12-24（B14）随更新弹窗迁移清零，
+   原先的 strict-xfail 挂账已按约定撤掉，断言转为硬判据。
 5. 负控：内联样式扫描器、`<style>` 块扫描器、`style-src` 判定谓词各自都有「注入即判红」的
    用例，证明上面的「零」「收紧」不是空转。
+6. 设计系统（2026-12-24 · F9/F10）：壳启动页与桌面更新弹窗必须复用 `--sv-*` token（不得引用
+   未定义 token 而落到硬编码兜底色），动效档位 token 取值固定为 100/160/250ms，且本轮新增
+   组件必须被 `prefers-reduced-motion` 覆盖。
 """
 
 from __future__ import annotations
@@ -33,8 +36,18 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _APP = _REPO_ROOT / "app" / "integrated_app"
 _TEMPLATES = _APP / "templates"
 _JS = _APP / "static" / "js"
-_CSS = _APP / "static" / "css" / "style.css"
+_CSS_DIR = _APP / "static" / "css"
+_CSS_LAYERS = ["tokens.css", "base.css", "components.css", "pages.css"]
+
+
+def _read_css() -> str:
+    """C6 分层后按加载顺序拼接全部 CSS 层（等价于聚合 style.css 的级联文本）。"""
+    return "\n".join((_CSS_DIR / name).read_text(encoding="utf-8") for name in _CSS_LAYERS)
+
+
+_CSS = _CSS_DIR / "style.css"
 _BRIDGE = _REPO_ROOT / "desktop" / "src" / "desktop-bridge.js"
+_STARTUP = _REPO_ROOT / "desktop" / "src" / "index.html"
 
 _PAGES = ["/", "/restore", "/settings", "/history", "/system-status", "/downloads"]
 
@@ -57,7 +70,8 @@ def _find_inline_attrs(text: str) -> list[str]:
 
 
 def _ui_sources() -> list[Path]:
-    return [_JS / "app.js", _JS / "video-compare.js", _JS / "visibility.js", *_TEMPLATES.glob("*.html")]
+    # E1–E3：core/components/pages 子目录与 templates/partials 一并纳入「零内联样式」门禁
+    return [*sorted(_JS.rglob("*.js")), *sorted(_TEMPLATES.rglob("*.html"))]
 
 
 def _strip_at_media(css: str) -> str:
@@ -113,6 +127,31 @@ def _norm(value: str) -> str:
     return re.sub(r"\s+", "", value).lower()
 
 
+def _at_media_blocks(css: str, header: str) -> list[str]:
+    """取所有 ``header { ... }`` 的块体（花括号配平，能处理块内嵌套规则）。"""
+    blocks: list[str] = []
+    start = 0
+    while True:
+        at = css.find(header, start)
+        if at < 0:
+            return blocks
+        brace = css.find("{", at)
+        if brace < 0:
+            return blocks
+        depth = 0
+        i = brace
+        while i < len(css):
+            if css[i] == "{":
+                depth += 1
+            elif css[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        blocks.append(css[brace + 1 : i])
+        start = i + 1
+
+
 @pytest.fixture(scope="module")
 def client():
     app = create_app({})
@@ -130,14 +169,14 @@ class TestNoInlineStyleSurface:
 
     def test_templates_have_no_inline_style_attrs(self):
         offenders = []
-        for f in sorted(_TEMPLATES.glob("*.html")):
+        for f in sorted(_TEMPLATES.rglob("*.html")):
             for hit in _find_inline_attrs(f.read_text(encoding="utf-8")):
                 offenders.append(f"{f.name}:{hit}")
         assert offenders == [], "模板仍有内联 style 属性：\n" + "\n".join(offenders)
 
     def test_templates_have_no_style_blocks(self):
         offenders = []
-        for f in sorted(_TEMPLATES.glob("*.html")):
+        for f in sorted(_TEMPLATES.rglob("*.html")):
             text = f.read_text(encoding="utf-8")
             for i, line in enumerate(text.splitlines(), 1):
                 if _STYLE_BLOCK_RE.search(line):
@@ -289,7 +328,7 @@ class TestMigrationLock:
     """迁移锁：类声明值 == 迁移前内联声明值（逐项比对）"""
 
     def test_every_migrated_class_keeps_original_declarations(self):
-        css = _CSS.read_text(encoding="utf-8")
+        css = _read_css()
         failures = []
         for selector, expected in _MIGRATION_LOCK:
             actual = _rule_declarations(css, selector)
@@ -304,7 +343,7 @@ class TestMigrationLock:
     def test_settings_layout_rule_is_last_definition(self):
         """设置页分栏比例原由页内 <style> 后置覆盖；迁到 style.css 后必须仍在
         基础的 .sv-settings-layout{180px 1fr} 之后，否则设置页退回旧分栏。"""
-        css = _strip_at_media(_CSS.read_text(encoding="utf-8"))
+        css = _strip_at_media(_read_css())
         defs = [m.start() for m in re.finditer(r"\.sv-settings-layout\s*\{", css)]
         assert len(defs) == 2, f"顶层应有基础与迁移两处定义，实际 {len(defs)} 处"
         last = _rule_declarations(css, ".sv-settings-layout", strip_media=False)
@@ -316,14 +355,15 @@ class TestMigrationLock:
     )
     def test_page_scoped_classes_have_rules(self, page, template):
         """页内 <style> 迁出后，页面用到的私有类必须在 style.css 里都有定义。"""
-        css = _CSS.read_text(encoding="utf-8")
+        css = _read_css()
         html = (_TEMPLATES / template).read_text(encoding="utf-8")
         prefixes = {"downloads.html": "dl-", "settings.html": "sv-settings-"}
         prefix = prefixes[page]
         used = {c for c in re.findall(r'class="([^"]*)"', html) for c in c.split() if c.startswith(prefix)}
         if page == "downloads.html":
-            # 这些类由 JS 拼装的列表项引入，一并纳入
-            used |= set(re.findall(r"\b(dl-[a-z-]+)\b", html))
+            # 这些类由 JS 拼装的列表项引入，一并纳入（E3 外置后在 pages/downloads.js）
+            js = (_JS / "pages" / "downloads.js").read_text(encoding="utf-8")
+            used |= set(re.findall(r"\b(dl-[a-z-]+)\b", html + "\n" + js))
         missing = sorted(c for c in used if not re.search(r"\." + re.escape(c) + r"\s*(,|\{)", css))
         assert missing == [], f"{page} 迁移后仍有类在 style.css 中无定义：{missing}"
 
@@ -400,16 +440,12 @@ class TestS4Gate:
         tight = "default-src 'self'; style-src 'self' https://fonts.googleapis.com;"
         assert "unsafe-inline" not in _style_src_of(tight)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "已知偏差：desktop/src/desktop-bridge.js 的更新弹窗仍用 20 处内联 style 拼 DOM"
-            "（经 initialization_script 注入后端页面，受页面 style-src 管辖）；该文件不在 WO-B17"
-            "允许改动清单内，故 `style-src` 先按决策收紧。迁移该文件后本用例会 XPASS，"
-            "strict 会判红——届时删掉本标记，断言原样保留为硬判据。"
-        ),
-    )
     def test_desktop_bridge_inline_styles_are_migrated(self):
+        """桌面壳桥接不得再用内联 style 属性拼 DOM。
+
+        2026-12-24（B14）：更新弹窗已迁到 `style.css` 的 `.sv-desktop-update` 系列类，
+        原 strict-xfail 挂账按约定撤掉，断言转为硬判据。
+        """
         assert _find_inline_attrs(_BRIDGE.read_text(encoding="utf-8")) == []
 
 
@@ -438,3 +474,71 @@ class TestScannerNegativeControl:
         probe.write_text("<style>\n.dl-x{color:red}\n</style>\n", encoding="utf-8")
         text = probe.read_text(encoding="utf-8")
         assert any(_STYLE_BLOCK_RE.search(line) for line in text.splitlines())
+
+
+# ---------------------------------------------------------------------------
+# 6. 设计系统：token 有效性与动效分级（F9 / F10 · 2026-12-24）
+# ---------------------------------------------------------------------------
+
+_UPDATE_BLOCK_START = ".sv-desktop-update {"
+_UPDATE_BLOCK_END = "/* ===== 图片预览缩略图 ===== */"
+
+
+def _startup_style() -> str:
+    # 启动页样式已外置到 splash.css 以满足严格 CSP（script-src/style-src 'self'），
+    # 旧的 index.html 内联 <style> 分支保留以兼容未迁移环境。
+    css_file = _STARTUP.parent / "splash.css"
+    if css_file.is_file():
+        return css_file.read_text(encoding="utf-8")
+    html = _STARTUP.read_text(encoding="utf-8")
+    return html.split("<style>", 1)[1].split("</style>", 1)[0]
+
+
+class TestDesignTokens:
+    """壳启动页与桌面更新弹窗必须复用 `--sv-*` token；动效档位取值固定。"""
+
+    def test_startup_page_supports_dark_scheme(self):
+        style = _startup_style()
+        assert "@media (prefers-color-scheme: dark)" in style, "启动页缺少暗色分支"
+        assert "--sv-bg-base: #1e1c19" in style, "暗色分支未覆盖背景 token（应取 Web UI 暗色底）"
+
+    def test_startup_page_colors_come_from_tokens(self):
+        offenders = [
+            line.strip()
+            for line in _startup_style().splitlines()
+            if re.search(r"#[0-9a-fA-F]{3,8}\b", line) and "--sv-" not in line
+        ]
+        assert offenders == [], "启动页仍有 token 定义之外的硬编码颜色：\n" + "\n".join(offenders)
+
+    def test_update_dialog_uses_defined_tokens(self):
+        css = _read_css()
+        defined = set(re.findall(r"(--sv-[a-z0-9-]+)\s*:", css))
+        start = css.find(_UPDATE_BLOCK_START)
+        end = css.find(_UPDATE_BLOCK_END)
+        assert start >= 0 and end > start, "style.css 中找不到更新弹窗样式段"
+        used = set(re.findall(r"var\((--sv-[a-z0-9-]+)", css[start:end]))
+        undefined = sorted(u for u in used if u not in defined)
+        assert undefined == [], f"更新弹窗引用了未定义的 token（会退回硬编码兜底色）：{undefined}"
+
+    def test_motion_tiers_keep_documented_values(self):
+        """入场/切换/反馈三档固定为 100 / 160 / 250ms（F10）"""
+        css = _read_css()
+        tiers = {
+            "--sv-duration-instant": "100ms",
+            "--sv-duration-fast": "160ms",
+            "--sv-duration-normal": "250ms",
+        }
+        for token, want in tiers.items():
+            m = re.search(re.escape(token) + r"\s*:\s*([^;]+);", css)
+            assert m, f"缺少动效档位 token {token}"
+            assert m.group(1).strip() == want, f"{token} 期望 {want}，实际 {m.group(1).strip()}"
+
+    def test_update_progress_uses_motion_token(self):
+        decls = _rule_declarations(_read_css(), ".sv-du-fill")
+        assert decls.get("transition") == "width var(--sv-duration-normal) var(--sv-easing-standard)"
+
+    def test_new_components_are_covered_by_reduced_motion(self):
+        css = _read_css()
+        blocks = _at_media_blocks(css, "@media (prefers-reduced-motion: reduce)")
+        assert blocks, "style.css 里找不到 prefers-reduced-motion 块"
+        assert any(".sv-desktop-update .sv-du-fill" in b for b in blocks), "更新弹窗进度条未被 reduced-motion 覆盖"

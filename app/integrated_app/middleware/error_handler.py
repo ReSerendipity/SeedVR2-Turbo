@@ -224,6 +224,7 @@ async def _value_error_handler(request: Request, exc: ValueError) -> Response:
     """将 ValueError 包装为结构化响应。
 
     通常用于参数验证失败、配置错误等场景，返回 422 状态码。
+    P2-10：异常原文只进服务端日志，响应仅返回通用消息（避免回显内部细节/路径）。
 
     Args:
         request: FastAPI 请求对象
@@ -233,7 +234,7 @@ async def _value_error_handler(request: Request, exc: ValueError) -> Response:
         Response: 结构化错误响应
     """
     logger.warning("ValueError: %s", exc)
-    return _error_response(request, code="VALUE_ERROR", message=str(exc), status=422)
+    return _error_response(request, code="VALUE_ERROR", message="请求参数不合法，请检查后重试", status=422)
 
 
 async def _memory_error_handler(request: Request, exc: MemoryError) -> Response:
@@ -257,6 +258,7 @@ async def _file_not_found_error_handler(request: Request, exc: FileNotFoundError
     """将 FileNotFoundError 包装为结构化响应。
 
     文件不存在时返回 404 状态码。
+    P2-10：异常原文（含本机绝对路径）只进服务端日志，响应仅返回通用消息。
 
     Args:
         request: FastAPI 请求对象
@@ -266,7 +268,7 @@ async def _file_not_found_error_handler(request: Request, exc: FileNotFoundError
         Response: 结构化错误响应
     """
     logger.warning("FileNotFoundError: %s", exc)
-    return _error_response(request, code="FILE_NOT_FOUND", message=str(exc), status=404)
+    return _error_response(request, code="FILE_NOT_FOUND", message="请求的文件不存在", status=404)
 
 
 async def _generic_error_handler(request: Request, exc: Exception) -> Response:

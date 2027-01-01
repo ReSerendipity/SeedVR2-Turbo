@@ -60,6 +60,10 @@ _PAGE_METHODS = {"get"}
 #:   gap          = 已知真实缺口，待补前端入口
 #: 未出现在本表的新孤儿 = 未归档，审计判失败，强制维护者当场定性。
 KNOWN_ORPHANS: dict[str, tuple[str, str]] = {
+    "/api/license/history": (
+        "api-surface",
+        "许可接受历史审计对外接口：合规审计/外部客户端消费，UI 仅展示许可确认与状态，不展示完整审计历史",
+    ),
     "/metrics": ("intentional", "Prometheus 抓取端点，由监控侧调用，不经 UI"),
     "/api/system/ping": ("intentional", "容器 liveness 探针（Dockerfile HEALTHCHECK / K8s startupProbe）"),
     "/api/system/ready": ("intentional", "容器 readiness 探针，预热期返回 503+Retry-After"),

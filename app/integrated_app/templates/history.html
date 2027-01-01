@@ -30,6 +30,11 @@
                 <option value="completed">{{ t('status.completed') }}</option>
                 <option value="failed">{{ t('status.failed') }}</option>
             </select>
+            <select class="sv-form-control sv-form-control-fit" id="sortOrder" aria-label="{{ t('history.sort') }}">
+                <option value="created_at:desc">{{ t('history.sort_newest') }}</option>
+                <option value="created_at:asc">{{ t('history.sort_oldest') }}</option>
+                <option value="processing_time:desc">{{ t('history.sort_slowest') }}</option>
+            </select>
             <div class="sv-view-toggle" role="group" aria-label="{{ t('history.view_mode') }}">
                 <button type="button" class="active" id="btnViewTable">
                     <i class="bi bi-list-ul"></i> {{ t('history.view_table') }}
@@ -38,11 +43,26 @@
                     <i class="bi bi-grid"></i> {{ t('history.view_cards') }}
                 </button>
             </div>
+            <!-- 视图范围：历史 / 回收站（B8）。删除默认软删除，回收站里可恢复或彻底清除 -->
+            <div class="sv-view-toggle" role="group" aria-label="{{ t('history.scope') }}" id="historyScopeToggle">
+                <button type="button" class="active" id="btnScopeActive">
+                    <i class="bi bi-clock-history"></i> {{ t('history.scope_active') }}
+                </button>
+                <button type="button" id="btnScopeRecycle">
+                    <i class="bi bi-trash3"></i> {{ t('history.scope_recycle') }}
+                </button>
+            </div>
             <button class="sv-btn sv-btn-secondary" id="btnRefresh" data-tooltip="{{ t('common.refresh') }}" aria-label="{{ t('common.refresh') }}">
                 <i class="bi bi-arrow-clockwise"></i>
             </button>
             <button class="sv-btn sv-btn-outline sv-btn-sm" id="btnClearHistory" data-tooltip="{{ t('history.clear') }}" aria-label="{{ t('history.clear') }}">
                 <i class="bi bi-trash"></i>
+            </button>
+            <button class="sv-btn sv-btn-danger sv-btn-sm sv-hidden" id="btnDeleteSelected" data-tooltip="{{ t('history.delete_selected') }}" aria-label="{{ t('history.delete_selected') }}">
+                <i class="bi bi-trash3"></i> <span id="selectedCount">0</span>
+            </button>
+            <button class="sv-btn sv-btn-danger sv-btn-sm sv-hidden" id="btnPurgeRecycle" data-tooltip="{{ t('history.purge_old') }}" aria-label="{{ t('history.purge_old') }}">
+                <i class="bi bi-trash3-fill"></i>
             </button>
         </div>
 
@@ -71,6 +91,9 @@
             <table class="sv-table">
                 <thead>
                     <tr>
+                        <th class="sv-history-check-cell">
+                            <input type="checkbox" id="chkSelectAll" aria-label="{{ t('history.select_all') }}">
+                        </th>
                         <th>{{ t('history.id') }}</th>
                         <th>{{ t('history.type') }}</th>
                         <th>{{ t('history.input_file') }}</th>
@@ -155,359 +178,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script nonce="{{ csp_nonce | default('') }}">
-document.addEventListener('DOMContentLoaded', () => {
-    const I = window.__I18N__;
-    let currentPage = 1;
-    const pageSize = 20;
-    let totalRecords = 0;
-
-    // 事件委托：右键菜单
-    document.getElementById('historyBody').addEventListener('contextmenu', (e) => {
-        const row = e.target.closest('.sv-history-row');
-        if (row) {
-            e.preventDefault();
-            SeedVR2.showRowContextMenu(e, row);
-        }
-    });
-
-    function formatBytes(bytes) {
-        if (!bytes || bytes <= 0) return '0 B';
-        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-        let v = bytes, i = 0;
-        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-        return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-    }
-
-    /** 成本可见性统计（P1-1）：拉取全库聚合并填充统计卡片 */
-    async function loadStatistics() {
-        try {
-            const stats = await SeedVR2.api.get('/api/system/history/statistics');
-            if (!stats) return;
-            const el = (id) => document.getElementById(id);
-            if (el('statTotalRecords')) el('statTotalRecords').textContent = String(stats.total_records ?? 0);
-            const totalSec = stats.total_processing_time || 0;
-            if (el('statTotalTime')) {
-                el('statTotalTime').textContent = totalSec >= 3600
-                    ? `${(totalSec / 3600).toFixed(1)} h`
-                    : `${Math.round(totalSec)} s`;
-            }
-            if (el('statTotalOutput')) el('statTotalOutput').textContent = formatBytes(stats.total_output_bytes || 0);
-            if (el('statAvgTime')) el('statAvgTime').textContent = `${stats.avg_processing_time || 0} s`;
-        } catch (e) { console.warn('loadStatistics failed:', e); }
-    }
-
-    async function loadHistory(page = 1) {
-        currentPage = page;
-        loadStatistics();
-        const loadingEl = document.getElementById('historyLoading');
-        if (loadingEl) loadingEl.classList.add('htmx-request');
-        const taskType = document.getElementById('filterType').value;
-        const status = document.getElementById('filterStatus').value;
-        const search = document.getElementById('searchInput').value.trim();
-
-        let url = `/api/system/history?page=${page}&size=${pageSize}`;
-        if (taskType) url += `&task_type=${taskType}`;
-        if (status) url += `&status=${status}`;
-        if (search) url += `&search=${encodeURIComponent(search)}`;
-
-        try {
-            const data = await SeedVR2.api.get(url);
-
-            const records = data.records || [];
-            totalRecords = data.total || 0;
-            const totalPages = Math.ceil(totalRecords / pageSize) || 1;
-
-            const tbody = document.getElementById('historyBody');
-
-            if (records.length === 0) {
-                tbody.innerHTML = `
-                    <tr class="empty-row">
-                        <td colspan="7">
-                            <div class="sv-empty-state sv-empty-illustrated">
-                                <div class="empty-icon"><i class="bi bi-film"></i></div>
-                                <div class="empty-title">${I["history.no_records"]}</div>
-                                <div class="empty-desc">${I["history.no_records_desc"]}</div>
-                                <a href="/restore" class="sv-btn sv-btn-primary sv-btn-sm sv-mt-3">
-                                    <i class="bi bi-lightning-charge"></i> ${I["nav.restore"] || '开始第一次修复'}
-                                </a>
-                            </div>
-                        </td>
-                    </tr>`;
-                const cardsEl = document.getElementById('historyCards');
-                if (cardsEl) {
-                    cardsEl.innerHTML = `
-                        <div class="sv-empty-state sv-empty-illustrated">
-                            <div class="empty-icon"><i class="bi bi-film"></i></div>
-                            <div class="empty-title">${I["history.no_records"]}</div>
-                            <div class="empty-desc">${I["history.no_records_desc"]}</div>
-                            <a href="/restore" class="sv-btn sv-btn-primary sv-btn-sm sv-mt-3">
-                                <i class="bi bi-lightning-charge"></i> ${I["nav.restore"] || '开始第一次修复'}
-                            </a>
-                        </div>`;
-                }
-                SvVisibility.hide(document.getElementById('pagination'));
-                return;
-            }
-
-            tbody.innerHTML = records.map(r => {
-                const statusMap = {
-                    pending: { badge: 'sv-badge-pending', text: I["status.pending"] },
-                    processing: { badge: 'sv-badge-processing', text: I["status.processing"] },
-                    completed: { badge: 'sv-badge-completed', text: I["status.completed"] },
-                    failed: { badge: 'sv-badge-failed', text: I["status.failed"] },
-                };
-                const s = statusMap[r.status] || { badge: 'sv-badge-secondary', text: SeedVR2.escapeHtml(r.status) };
-                const typeIcon = r.task_type === 'video' ? 'bi-play-circle' : 'bi-image';
-                const fileName = SeedVR2.escapeHtml(SeedVR2.displayFileName(r));
-                const procTime = r.processing_time > 0 ? `${r.processing_time.toFixed(1)}s` : '--';
-                const safeId = SeedVR2.escapeHtml(String(r.id));
-                const safeOutput = SeedVR2.escapeHtml(r.output_file || '');
-                const safeInputFile = SeedVR2.escapeHtml(r.input_file || '');
-                const safeModelSize = r.model_size ? SeedVR2.escapeHtml(r.model_size.toUpperCase()) : '--';
-                const safeTaskType = SeedVR2.escapeHtml(r.task_type);
-
-                const cancelButton = (r.status === 'pending' || r.status === 'processing')
-                    ? `<button class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record"
-                            hx-post="/api/system/history/${safeId}/cancel"
-                            hx-swap="none"
-                            hx-indicator="#historyLoading"
-                            hx-disabled-elt="this"
-                            title="${I["common.cancel"] || 'Cancel'}" aria-label="${I["common.cancel"] || 'Cancel'}">
-                        <i class="bi bi-x-circle"></i>
-                    </button>`
-                    : '';
-
-                return `
-                    <tr data-record-id="${safeId}" data-output="${safeOutput}" class="sv-history-row">
-                        <td>${safeId}</td>
-                        <td><i class="bi ${typeIcon} sv-mr-1"></i>${safeTaskType === 'video' ? I["history.video"] : I["history.image"]}</td>
-                        <td class="sv-history-file-cell" title="${safeInputFile}">
-                            ${(r.task_type === 'image' && r.status === 'completed' && r.output_file)
-                                ? `<span class="sv-history-card-thumb sv-history-thumb-inline"><img src="/api/system/history/${safeId}/download" alt="" loading="lazy"></span>`
-                                : `<span class="sv-history-card-thumb sv-history-thumb-inline"><i class="bi ${typeIcon}" aria-hidden="true"></i></span>`}
-                            <span class="sv-history-file-name">${fileName}</span>
-                        </td>
-                        <td>${safeModelSize}</td>
-                        <td><span class="sv-badge ${s.badge}">${s.text}</span></td>
-                        <td>${SeedVR2.formatTimestamp(r.created_at)}</td>
-                        <td>
-                            <div class="sv-flex sv-gap-1">
-                                ${r.status === 'completed' && r.output_file ? `<a href="/api/system/history/${safeId}/download" class="sv-btn sv-btn-sm sv-btn-outline" data-tooltip="${I["common.download"]}" aria-label="${I["common.download"]}"><i class="bi bi-download"></i></a>` : ''}
-                                ${cancelButton}
-                                <button class="sv-btn sv-btn-sm sv-btn-outline btn-delete-record" data-record-id="${safeId}" data-tooltip="${I["common.delete"]}" aria-label="${I["common.delete"]}">
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                                <button class="sv-btn sv-btn-sm sv-btn-outline btn-more-actions" data-record-id="${safeId}" data-output="${safeOutput}" data-tooltip="${I["history.more_actions"] || 'More actions'}" aria-label="${I["history.more_actions"] || 'More actions'}">
-                                    <i class="bi bi-three-dots-vertical"></i>
-                                </button>
-                            </div>
-                        </td>
-                    </tr>`;
-            }).join('');
-
-            // 填充卡片视图
-            const cardsEl = document.getElementById('historyCards');
-            if (cardsEl) {
-                cardsEl.innerHTML = records.map(r => {
-                    const statusMap = {
-                        pending: { badge: 'sv-badge-pending', text: I["status.pending"] },
-                        processing: { badge: 'sv-badge-processing', text: I["status.processing"] },
-                        completed: { badge: 'sv-badge-completed', text: I["status.completed"] },
-                        failed: { badge: 'sv-badge-failed', text: I["status.failed"] },
-                    };
-                    const s = statusMap[r.status] || { badge: 'sv-badge-secondary', text: SeedVR2.escapeHtml(r.status) };
-                    const typeIcon = r.task_type === 'video' ? 'bi-camera-video' : 'bi-image';
-                    const fileName = SeedVR2.escapeHtml(SeedVR2.displayFileName(r));
-                    const procTime = r.processing_time > 0 ? `${r.processing_time.toFixed(1)}s` : '--';
-                    const safeId = SeedVR2.escapeHtml(String(r.id));
-                    const safeOutput = SeedVR2.escapeHtml(r.output_file || '');
-                    const safeInputFile = SeedVR2.escapeHtml(r.input_file || '');
-                    const safeModelSize = r.model_size ? SeedVR2.escapeHtml(r.model_size.toUpperCase()) : '--';
-
-                    const cancelButton = (r.status === 'pending' || r.status === 'processing')
-                        ? `<button class="sv-btn sv-btn-sm sv-btn-outline btn-cancel-record"
-                                hx-post="/api/system/history/${safeId}/cancel"
-                                hx-swap="none"
-                                hx-indicator="#historyLoading"
-                                hx-disabled-elt="this"
-                                title="${I["common.cancel"] || 'Cancel'}" aria-label="${I["common.cancel"] || 'Cancel'}">
-                            <i class="bi bi-x-circle"></i>
-                        </button>`
-                        : '';
-
-                    const thumbHtml = (r.task_type === 'image' && r.status === 'completed' && r.output_file)
-                        ? `<div class="sv-history-card-thumb"><img src="/api/system/history/${safeId}/download" alt="${fileName}" loading="lazy"></div>`
-                        : `<div class="sv-history-card-thumb"><i class="bi ${typeIcon}"></i></div>`;
-
-                    return `
-                        <div class="sv-history-card" data-record-id="${safeId}" data-output="${safeOutput}">
-                            ${thumbHtml}
-                            <div class="sv-history-card-body">
-                                <div class="sv-history-card-name" title="${safeInputFile}">${fileName}</div>
-                                <div class="sv-history-card-meta">
-                                    <span class="sv-badge ${s.badge}">${s.text}</span>
-                                    <span>${safeModelSize} · ${procTime}</span>
-                                </div>
-                                <div class="sv-history-card-time">${SeedVR2.formatTimestamp(r.created_at)}</div>
-                            </div>
-                            <div class="sv-history-card-actions">
-                                ${r.status === 'completed' && r.output_file ? `<a href="/api/system/history/${safeId}/download" class="sv-btn sv-btn-sm sv-btn-outline" aria-label="${I["common.download"]}"><i class="bi bi-download"></i></a>` : ''}
-                                ${cancelButton}
-                                <button class="sv-btn sv-btn-sm sv-btn-outline btn-delete-record" data-record-id="${safeId}" aria-label="${I["common.delete"]}">
-                                    <i class="bi bi-trash"></i>
-                                </button>
-                                <button class="sv-btn sv-btn-sm sv-btn-outline btn-more-actions" data-record-id="${safeId}" data-output="${safeOutput}" aria-label="${I["history.more_actions"] || 'More actions'}">
-                                    <i class="bi bi-three-dots-vertical"></i>
-                                </button>
-                            </div>
-                        </div>`;
-                }).join('');
-
-                // 产物被清理时缩略图会 404 显示破图，降级为类型图标
-                SeedVR2.guardBrokenThumbs(cardsEl, 'bi-image');
-
-                // 让 HTMX 处理动态生成的取消按钮
-                if (typeof htmx !== 'undefined') {
-                    htmx.process(cardsEl);
-                }
-            }
-
-            // 表格缩略图同样需要降级（产物被清理时不显示破图）
-            SeedVR2.guardBrokenThumbs(document.getElementById('historyBody'), 'bi-image');
-
-            // 让 HTMX 处理动态生成的取消按钮
-            if (typeof htmx !== 'undefined') {
-                htmx.process(document.getElementById('historyBody'));
-            }
-
-            // 分页
-            const paginationEl = document.getElementById('pagination');
-            SvVisibility.show(paginationEl, 'flex');
-            document.getElementById('pageInfo').textContent = `${currentPage} / ${totalPages}`;
-            document.getElementById('btnPrevPage').disabled = currentPage <= 1;
-            document.getElementById('btnNextPage').disabled = currentPage >= totalPages;
-
-        } catch (err) {
-            document.getElementById('historyBody').innerHTML = `
-                <tr class="empty-row">
-                    <td colspan="8">
-                        <div class="sv-empty-state">
-                            <div class="empty-icon"><i class="bi bi-exclamation-triangle"></i></div>
-                            <div class="empty-title">${I["history.load_failed"]}</div>
-                            <div class="empty-desc">${SeedVR2.escapeHtml(err.message)}</div>
-                            <button class="sv-btn sv-btn-primary sv-btn-sm sv-mt-3 btn-retry-load" data-page="1">
-                                <i class="bi bi-arrow-clockwise"></i> ${I["common.retry"] || 'Retry'}
-                            </button>
-                        </div>
-                    </td>
-                </tr>`;
-            // 事件委托：重试按钮
-            document.getElementById('historyBody').querySelector('.btn-retry-load')?.addEventListener('click', (e) => {
-                const page = parseInt(e.currentTarget.dataset.page || '1', 10);
-                loadHistory(page);
-            });
-        } finally {
-            if (loadingEl) loadingEl.classList.remove('htmx-request');
-        }
-    }
-
-    // 事件绑定
-    document.getElementById('btnPrevPage').addEventListener('click', () => loadHistory(currentPage - 1));
-    document.getElementById('btnNextPage').addEventListener('click', () => loadHistory(currentPage + 1));
-    document.getElementById('filterType').addEventListener('change', () => loadHistory(1));
-    document.getElementById('filterStatus').addEventListener('change', () => loadHistory(1));
-
-    // 表格 / 卡片视图切换
-    const historyRoot = document.getElementById('historyRoot');
-    const btnViewTable = document.getElementById('btnViewTable');
-    const btnViewCards = document.getElementById('btnViewCards');
-    function setHistoryView(mode) {
-        const cardsMode = mode === 'cards';
-        historyRoot.classList.toggle('sv-history-root-cards', cardsMode);
-        btnViewTable.classList.toggle('active', !cardsMode);
-        btnViewCards.classList.toggle('active', cardsMode);
-    }
-    btnViewTable.addEventListener('click', () => setHistoryView('table'));
-    btnViewCards.addEventListener('click', () => setHistoryView('cards'));
-
-    // 搜索（500ms 防抖，替代原 HTMX keyup 触发）
-    let searchTimer = null;
-    document.getElementById('searchInput').addEventListener('input', () => {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => loadHistory(1), 500);
-    });
-
-    // 刷新
-    document.getElementById('btnRefresh').addEventListener('click', () => loadHistory(currentPage));
-
-    // 取消任务请求完成后延迟刷新（自 hx-on::after-request 迁移：htmx 该属性经
-    // new Function 求值，被无 'unsafe-eval' 的 CSP 静默拦截——原行为本就失效，
-    // 迁移同时修复功能与 CSP 收紧前提，见 docs/CSP_TIGHTENING_ROADMAP.md S2）
-    document.body.addEventListener('htmx:afterRequest', (evt) => {
-        if (evt.target && evt.target.closest && evt.target.closest('.btn-cancel-record')) {
-            setTimeout(() => document.getElementById('btnRefresh').click(), 300);
-        }
-    });
-
-    // 使用事件委托处理删除按钮点击
-    document.getElementById('historyBody').addEventListener('click', (e) => {
-        const btn = e.target.closest('.btn-delete-record');
-        if (btn) {
-            const recordId = btn.dataset.recordId;
-            if (recordId) {
-                SeedVR2.deleteHistoryRecord(recordId);
-            }
-        }
-        // 更多操作按钮 → 触发右键菜单
-        const moreBtn = e.target.closest('.btn-more-actions');
-        if (moreBtn) {
-            const fakeRow = { dataset: { recordId: moreBtn.dataset.recordId, output: moreBtn.dataset.output } };
-            const fakeEvent = { preventDefault: () => {}, clientX: moreBtn.getBoundingClientRect().right, clientY: moreBtn.getBoundingClientRect().bottom };
-            SeedVR2.showRowContextMenu(fakeEvent, fakeRow);
-        }
-    });
-
-    // 卡片视图同样使用事件委托处理删除和更多操作
-    document.getElementById('historyCards').addEventListener('click', (e) => {
-        const btn = e.target.closest('.btn-delete-record');
-        if (btn && btn.dataset.recordId) {
-            SeedVR2.deleteHistoryRecord(btn.dataset.recordId);
-        }
-        const moreBtn = e.target.closest('.btn-more-actions');
-        if (moreBtn) {
-            const fakeRow = { dataset: { recordId: moreBtn.dataset.recordId, output: moreBtn.dataset.output } };
-            const fakeEvent = { preventDefault: () => {}, clientX: moreBtn.getBoundingClientRect().right, clientY: moreBtn.getBoundingClientRect().bottom };
-            SeedVR2.showRowContextMenu(fakeEvent, fakeRow);
-        }
-    });
-
-    document.getElementById('btnClearHistory').addEventListener('click', async () => {
-        try {
-            const result = await SeedVR2.clearHistoryWithOptions();
-            if (!result || result.cancelled) return;
-            // 收集要清除的状态
-            const statuses = ['failed', 'cancelled', 'pending', 'processing'];
-            if (result.includeCompleted) {
-                statuses.push('completed');
-            }
-            let totalDeleted = 0;
-            for (const s of statuses) {
-                const res = await SeedVR2.api.delete(`/api/system/history?status=${s}`);
-                totalDeleted += (res && res.deleted_count) || 0;
-            }
-            SeedVR2.toast(
-                (I["history.cleared"] || '已清空') + ` ${totalDeleted} ` + (I["history.records"] || '条记录'),
-                'success'
-            );
-            loadHistory(1);
-        } catch (err) {
-            SeedVR2.toast((I["history.clear_failed"] || '清空失败') + ': ' + err.message, 'error');
-        }
-    });
-
-    // 初始加载
-    loadHistory(1);
-});
-</script>
+{# E3：页面脚本外置为可缓存静态 JS（defer 在 visibility/core/components/app.js 之后、DOMContentLoaded 之前执行） #}
+<script defer nonce="{{ csp_nonce | default('') }}" src="/static/js/pages/history.js?v={{ asset_v | default('1') }}"></script>
 {% endblock %}

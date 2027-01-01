@@ -1,0 +1,18 @@
+# SVR-10 预设：质量优先（24GB 级）
+model:
+  default_size: 7b
+  default_precision: fp16
+  auto_load: true
+inference:
+  batch_size: 2
+gpu:
+  vram_tile_tiers:
+    - min_available_gb: 20
+      tile_size: 1024
+      tile_overlap: 512
+    - min_available_gb: 0
+      tile_size: 512
+      tile_overlap: 128
+runtime:
+  task:
+    queue_maxsize: 64

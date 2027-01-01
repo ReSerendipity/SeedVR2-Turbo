@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """引用可用性检查：追踪文件不得把读者指向「未随仓库分发」的本地文件而无可获取性说明。
 
-背景（2026-09-18）：`AGENTS.md` / `CONTRIBUTING.md` / `docs/agents/**` / `precheck.ps1` 等
+背景（2026-09-18）：`AGENTS.md` / `docs/agents/**` / `precheck.ps1` 等
 治理文档按「干净交付」决策被 `.gitignore` 排除，但**追踪态**文件仍以规范口吻指向它们——
 新克隆与 CI 消费者打开的是不存在的文件（幻影引用）。`scripts/check_spec_refs.py` 只检查
 「引用的可执行路径是否存在于本机」，方向相反，覆盖不到这一类，故独立成门禁。
@@ -135,7 +135,6 @@ CONTEXT_LINES = 2
 LOCAL_ONLY_NAMES = frozenset(
     {
         "AGENTS.md",
-        "CONTRIBUTING.md",
         "LOCAL_RULES.md",
         "FIX_LOG.md",
         "precheck.ps1",

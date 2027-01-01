@@ -79,6 +79,7 @@ async def gpu_info(gpu_backend: GPUBackendManager = Depends(get_gpu_backend)):
 
     return JSONResponse(
         {
+            "success": True,
             "backend": info.backend.value,
             "device_name": info.name,
             "vram_total_mb": info.total_vram_mb,
@@ -110,7 +111,7 @@ async def system_info():
     Returns:
         JSONResponse 包含完整系统信息。
     """
-    return JSONResponse(get_full_system_info())
+    return JSONResponse({"success": True, **get_full_system_info()})
 
 
 @router.get("/gpu/vram-estimate")

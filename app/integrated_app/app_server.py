@@ -23,136 +23,48 @@ SeedVR2 - 应用服务器入口模块
 """
 
 import asyncio
-import contextlib
-import json
 import logging
 import logging.handlers
 import os
 import sys
-import time
-import webbrowser
-from contextlib import asynccontextmanager, suppress
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 os.chdir(PROJECT_ROOT)
 
 # 统一日志格式：时间戳 + 级别 + 进程/线程 + 模块位置 + 请求ID + 追踪ID + 消息
-LOG_FORMAT = "[%(asctime)s] [%(levelname)s] [PID:%(process)d TID:%(thread)d] [%(name)s:%(filename)s:%(lineno)d] [req=%(request_id)s] [trace=%(trace_id)s] %(message)s"  # noqa: E501
-
-
-class JSONLogFormatter(logging.Formatter):
-    """结构化 JSON 日志格式器（LOG_FORMAT=json 时启用）。
-
-    输出单行 JSON 事件流（ts/level/logger/request_id/trace_id/msg...），
-    供 ELK / Loki / CloudWatch 等采集器直接解析，无需 grok 正则（12-Factor XI）。
-    """
-
-    def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, object] = {
-            "ts": self.formatTime(record, datefmt="%Y-%m-%dT%H:%M:%S%z"),
-            "level": record.levelname,
-            "logger": record.name,
-            "module": f"{record.module}:{record.lineno}",
-            "pid": record.process,
-            "request_id": getattr(record, "request_id", "-"),
-            "trace_id": getattr(record, "trace_id", "-"),
-            "msg": record.getMessage(),
-        }
-        if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
-        try:
-            return json.dumps(payload, ensure_ascii=False)
-        except (TypeError, ValueError):  # 消息含不可序列化对象时降级为字符串
-            payload["msg"] = str(payload.get("msg", ""))
-            return json.dumps(payload, ensure_ascii=False, default=str)
-
-
-def setup_logging(config: dict | None = None) -> None:
-    """集中配置日志：控制台 + 按大小轮转的文件双通道输出。
-
-    从 config.yaml 的 ``logging`` 段读取 level / file / max_size_mb / backup_count，
-    与配置文件定义保持一致，修复此前仅 basicConfig 输出到 stderr、日志不落盘的问题。
-    日志级别与路径支持环境变量覆盖（优先级高于配置）：
-    - ``LOG_LEVEL``：DEBUG / INFO / WARNING / ERROR
-    - ``LOG_PATH``：日志文件路径，默认 ``<项目根>/logs/app.log``
-
-    Args:
-        config: 应用配置字典，可为 None（使用默认值）。
-    """
-    log_cfg = (config or {}).get("logging", {}) or {}
-    level_name = str(os.environ.get("LOG_LEVEL", log_cfg.get("level", "INFO"))).upper()
-    log_level = getattr(logging, level_name, logging.INFO)
-    log_file = str(os.environ.get("LOG_PATH", log_cfg.get("file", "logs/app.log")))
-    max_bytes = int(log_cfg.get("max_size_mb", 50)) * 1024 * 1024
-    backup_count = int(log_cfg.get("backup_count", 3))
-
-    # B-9：stdout/stderr 显式 UTF-8（桌面端 Python 子进程 stdout 重定向到
-    # logs/python_*.log，Windows 默认按 GBK 解码会把中文日志写坏；与文件
-    # handler 的 utf-8 对齐，避免同一份日志两种编码）。
-    for _stream in (sys.stdout, sys.stderr):
-        if _stream is None:
-            continue
-        reconfigure = getattr(_stream, "reconfigure", None)
-        if callable(reconfigure):
-            with contextlib.suppress(AttributeError, ValueError, OSError):
-                reconfigure(encoding="utf-8", errors="replace")
-
-    handlers: list[logging.Handler | None] = [
-        logging.StreamHandler(sys.stdout),
-    ]
-    if max_bytes > 0:
-        try:
-            log_path = os.path.join(PROJECT_ROOT, log_file)
-            os.makedirs(os.path.dirname(log_path), exist_ok=True)
-            handlers.append(
-                logging.handlers.RotatingFileHandler(
-                    log_path,
-                    maxBytes=max_bytes,
-                    backupCount=backup_count,
-                    encoding="utf-8",
-                )
-            )
-        except (OSError, ValueError) as exc:  # 文件路径不可写时降级为仅控制台
-            if handlers[0] is not None:
-                handlers[0].setLevel(logging.WARNING)
-            logging.getLogger("seedvr2").warning(f"文件日志初始化失败，降级为仅控制台输出: {exc}")
-
-    formatter: logging.Formatter
-    # P3-8 结构化日志开关：LOG_FORMAT=json 输出 JSON 事件流（容器/聚合采集场景），
-    # 默认 text 保持人类可读格式
-    if str(os.environ.get("LOG_FORMAT", "text")).lower() == "json":
-        formatter = JSONLogFormatter()
-    else:
-        formatter = logging.Formatter(LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-    for handler in handlers:
-        if handler is not None:
-            handler.setFormatter(formatter)
-            handler.addFilter(RequestIDLogFilter())
-            handler.addFilter(TraceLogFilter())
-
-    logging.basicConfig(
-        level=log_level,
-        handlers=[h for h in handlers if h is not None],
-        force=True,
-    )
+# 日志初始化已拆到 logging_setup.py（SVR-03）。
 
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.staticfiles import StaticFiles  # noqa: E402
-from starlette.responses import Response  # noqa: E402
 
 from app.integrated_app.cache import FileCache  # noqa: E402
 from app.integrated_app.config import load_config  # noqa: E402
+from app.integrated_app.family_health import install_healthz  # noqa: E402
 from app.integrated_app.gpu_backend import gpu_manager  # noqa: E402
 from app.integrated_app.history_db import HistoryDB  # noqa: E402
 from app.integrated_app.i18n import I18n  # noqa: E402
+from app.integrated_app.lifecycle_app import (  # noqa: E402
+    lifespan,
+)
+from app.integrated_app.logging_setup import (  # noqa: E402, F401
+    JSONLogFormatter,
+    setup_logging,
+)
+
+# JSONLogFormatter 在此 re-export：既有测试从 app_server 导入（SVR-03 拆分保留的兼容路径）。
+_ = JSONLogFormatter
 from app.integrated_app.middleware.csrf import CSRFMiddleware  # noqa: E402
 from app.integrated_app.middleware.request_id import RequestIDLogFilter, RequestIDMiddleware  # noqa: E402
 from app.integrated_app.middleware.security_headers import SecurityHeadersMiddleware  # noqa: E402
 from app.integrated_app.middleware.tracing import TraceLogFilter, TracingMiddleware  # noqa: E402
-from app.integrated_app.model_registry import model_registry  # noqa: E402
+from app.integrated_app.middleware_extra import (  # noqa: E402
+    HtmlNoCacheMiddleware,
+    StaticGZipMiddleware,
+    V1AliasMiddleware,
+    VersionedStaticFiles,
+)
 
 # 引导态（瘦包：只有 Web 依赖、没有 torch）必须能起后端——否则下载管理页打不开，
 # 用户永远装不上环境。模型管理器背后是推理引擎，引擎顶层 `import torch`，所以这里
@@ -175,663 +87,26 @@ from app.integrated_app.version import get_app_version  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
-def _bridge_model_status_to_sse(event_name: str, payload: dict) -> None:
-    """将 model_registry 状态变更桥接到 SSE 事件总线。
+def _compute_asset_version(static_dir: str) -> str:
+    """计算自研 JS/CSS 文件内容哈希指纹（启动时一次）。"""
+    import hashlib
+    from pathlib import Path
 
-    作为 model_registry 的观察者监听器，在模型状态变更时通过 event_bus 广播，
-    使 SSE 客户端能实时收到 model_status 事件。
-    使用观察者模式解耦 model_registry 与 event_bus 的直接依赖。
-
-    Args:
-        event_name: 事件名称，如 'model_loading'、'model_loaded'、'model_unloaded'。
-        payload: 事件数据字典，包含模型状态详情。
-    """
-    event_bus.publish(event_name, payload)
-
-
-class V1AliasMiddleware:
-    """``/api/v1/*`` → ``/api/*`` 路径别名重写（P2-9 API 版本化入口）。
-
-    为未来破坏性变更预留 ``/api/v1`` 版本前缀：新客户端可从 /api/v1/... 访问，
-    现有 /api/... 路径永久保持兼容。以纯 ASGI 中间件在最外层重写 scope["path"]，
-    零路由重复注册；CSRF/Auth 等下游中间件与路由看到的是重写后的规范路径。
-    """
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope.get("type") in ("http", "websocket"):
-            path = scope.get("path") or ""
-            if path == "/api/v1":
-                scope["path"] = "/api"
-            elif path.startswith("/api/v1/"):
-                scope["path"] = "/api/" + path[len("/api/v1/") :]
-        await self.app(scope, receive, send)
-
-
-class VersionedStaticFiles(StaticFiles):
-    """带版本控制的静态文件处理类。
-
-    继承自 FastAPI StaticFiles，为不同类型的静态资源设置差异化的 Cache-Control 头：
-    - CSS/JS 文件：不缓存，每次刷新获取最新版本
-    - 字体文件（woff2/woff/ttf/eot/otf）：中期缓存（30天）
-    - 图片资源（png/jpg/jpeg/gif/svg/ico/webp）：短期缓存（1天）
-    """
-
-    def file_response(self, *args, **kwargs) -> Response:
-        """重写 file_response 方法，为不同文件类型添加缓存头。
-
-        Args:
-            *args: 位置参数，第一个参数为文件路径。
-            **kwargs: 关键字参数。
-
-        Returns:
-            Response: 添加了 Cache-Control 头的 HTTP 响应。
-        """
-        response = super().file_response(*args, **kwargs)
-        if args:
-            file_path = str(args[0])
-            if file_path.endswith((".css", ".js")):
-                response.headers["Cache-Control"] = "no-cache, must-revalidate"
-                response.headers["Pragma"] = "no-cache"
-            elif file_path.endswith((".woff2", ".woff", ".ttf", ".eot", ".otf")):
-                response.headers["Cache-Control"] = "public, max-age=2592000"
-            elif file_path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp")):
-                response.headers["Cache-Control"] = "public, max-age=86400"
-        return response
-
-
-async def shutdown_components(app: FastAPI) -> None:
-    """优雅关闭全部后台组件（桌面端 B-5 抽出的共享关闭逻辑）。
-
-    lifespan 关闭阶段与本机 shutdown 端点共用同一清理路径：
-    停止各周期任务 -> 优雅停止任务队列（30s 超时）-> 卸载模型 -> 关闭历史库。
-
-    Args:
-        app: 正在运行的应用实例（组件挂载在 app.state）。
-    """
-    model_registry = getattr(app.state, "model_registry", None)
-    if model_registry is not None:
-        _bridge = getattr(app.state, "_bridge_model_status_to_sse", None)
-        if _bridge is not None:
-            model_registry.remove_listener(_bridge)
-
-    file_cache = getattr(app.state, "file_cache", None)
-    if file_cache is not None:
-        try:
-            file_cache.stop_cleanup_task()
-        except Exception as e:  # noqa: BLE001
-            logger.debug(f"停止文件缓存清理任务失败: {e}")
-
-    # 停止定期清理卡死任务的后台任务
-    stale_cleanup = getattr(app.state, "stale_cleanup_task", None)
-    if stale_cleanup:
-        stale_cleanup.cancel()
-        with suppress(asyncio.CancelledError):
-            await stale_cleanup
-
-    # 停止 outputs 保留策略周期清理任务
-    output_cleanup = getattr(app.state, "output_cleanup_task", None)
-    if output_cleanup:
-        output_cleanup.cancel()
-        with suppress(asyncio.CancelledError):
-            await output_cleanup
-
-    # 停止 uploads 保留策略周期清理任务（数据治理 P0-1）
-    uploads_cleanup = getattr(app.state, "uploads_cleanup_task", None)
-    if uploads_cleanup:
-        uploads_cleanup.cancel()
-        with suppress(asyncio.CancelledError):
-            await uploads_cleanup
-
-    # 停止进度停滞看门狗
-    progress_watchdog = getattr(app.state, "progress_watchdog_task", None)
-    if progress_watchdog:
-        progress_watchdog.cancel()
-        with suppress(asyncio.CancelledError):
-            await progress_watchdog
-
-    # 停止模型空闲卸载任务
-    idle_unload_task = getattr(app.state, "model_idle_unload_task", None)
-    if idle_unload_task:
-        idle_unload_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await idle_unload_task
-
-    # 停止运行时完整性周期重检任务
-    integrity_recheck = getattr(app.state, "integrity_recheck_task", None)
-    if integrity_recheck:
-        integrity_recheck.cancel()
-        with suppress(asyncio.CancelledError):
-            await integrity_recheck
-
-    task_queue = getattr(app.state, "task_queue", None)
-    if task_queue is not None:
-        try:
-            await asyncio.wait_for(task_queue.stop(), timeout=30.0)
-            logger.info("任务队列已优雅停止")
-        except TimeoutError:
-            logger.warning("任务队列停止超时（30s），强制退出")
-
-    model_manager = getattr(app.state, "model_manager", None)
-    if model_manager is not None:
-        await model_manager.unload_model()
-
-    history_db = getattr(app.state, "history_db", None)
-    if history_db is not None:
-        await history_db.close()
-
-    logger.info("SeedVR2已关闭")
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """FastAPI 应用生命周期管理上下文管理器。
-
-    处理应用启动和关闭时的资源初始化与清理：
-
-    启动阶段（yield 前）：
-        1. 初始化历史记录数据库
-        2. 启动异步任务队列
-        3. 注册模型状态到 SSE 的桥接监听器
-        4. 恢复数据库中未完成的任务
-        5. 启动缓存定期清理任务
-        6. 检测 GPU 后端与兼容性
-        7. 可选自动加载模型（GPU 可用且配置启用时）
-        8. 可选自动打开浏览器访问应用
-
-    关闭阶段（yield 后）：
-        1. 移除模型状态监听器
-        2. 停止缓存清理任务
-        3. 优雅停止任务队列（最多等待30秒）
-        4. 卸载模型释放 GPU 显存
-        5. 关闭数据库连接
-
-    Args:
-        app: FastAPI 应用实例，通过 app.state 访问已初始化的组件。
-
-    Yields:
-        None:  yield 点分隔启动和关闭阶段，应用在此期间运行。
-    """
-    config = app.state.config
-
-    # 核心模块完整性自检 (CWE-912 防御)
-    try:
-        from app.integrated_app.security.integrity_selfcheck import (
-            periodic_selfcheck_loop,
-            run_startup_selfcheck,
-        )
-
-        def _store_integrity_result(result: dict) -> None:
-            """把自检结果写入 app.state，供 /api/system/health 等接口对外展示。"""
-            app.state.integrity_selfcheck = {
-                "checked": True,
-                "total": result.get("total", 0),
-                "passed": result.get("passed", 0),
-                "failed": result.get("failed", 0),
-                "skipped": result.get("skipped", 0),
-                "failed_files": result.get("failed_files", []),
-                "manifest_signed": bool(result.get("manifest_signed", False)),
-            }
-
-        security_cfg = config.get("runtime", {}).get("security", {})
-        enforce = bool(security_cfg.get("integrity_enforce", False))
-        selfcheck = run_startup_selfcheck(enforce=enforce)
-        _store_integrity_result(selfcheck)
-        if selfcheck["failed"] > 0:
-            logger.error(
-                "=" * 60 + "\n"
-                "[SECURITY] ⚠️  启动时核心模块完整性自检失败！\n"
-                f"    失败文件: {', '.join(selfcheck['failed_files'])}\n"
-                "    请检查代码是否被篡改或重新生成清单。\n" + "=" * 60
-            )
-        recheck_interval = int(security_cfg.get("integrity_recheck_interval_seconds", 1800) or 0)
-        if recheck_interval > 0:
-            app.state.integrity_recheck_task = asyncio.create_task(
-                periodic_selfcheck_loop(recheck_interval, on_result=_store_integrity_result)
-            )
-            logger.info(f"运行时完整性周期重检已启用（间隔 {recheck_interval}s）")
-    except RuntimeError as e:
-        # enforce 模式下校验失败：阻断启动，禁止带病运行
-        logger.error(f"[SECURITY] 完整性自检强制模式失败，拒绝启动: {e}")
-        raise
-    except Exception as e:
-        logger.debug(f"核心模块完整性自检跳过: {e}")
-
-    # 启动预检（桌面端迁移 B-3）：GPU / FFmpeg 可用性。终端时代由
-    # clean_launch.py 在启动时打印警告；桌面端终端不可见，结果挂到
-    # app.state.startup_preflight，经 /api/system/health 暴露给壳/前端展示。
-    try:
-        import torch as _torch
-
-        _cuda_available = bool(_torch.cuda.is_available())
-        _cuda_device = _torch.cuda.get_device_name(0) if _cuda_available else ""
-        _mps_available = bool(
-            hasattr(_torch.backends, "mps") and _torch.backends.mps.is_available() and _torch.backends.mps.is_built()
-        )
-        if not _cuda_available and _mps_available:
-            _cuda_device = "Apple Silicon (MPS)"
-    except Exception as e:  # noqa: BLE001 — 预检失败不阻断启动
-        logger.debug(f"[PREFLIGHT] GPU 探测失败: {e}")
-        _cuda_available = False
-        _cuda_device = ""
-        _mps_available = False
-    try:
-        from app.integrated_app.video_processor import FFmpegWrapper
-
-        _ffmpeg_available = bool(FFmpegWrapper().is_available())
-    except Exception as e:  # noqa: BLE001
-        logger.debug(f"[PREFLIGHT] FFmpeg 探测失败: {e}")
-        _ffmpeg_available = False
-
-    app.state.startup_preflight = {
-        "cuda_available": _cuda_available,
-        "cuda_device": _cuda_device,
-        "mps_available": _mps_available,
-        "ffmpeg_available": _ffmpeg_available,
-    }
-    if not _cuda_available and not _mps_available:
-        logger.warning(
-            "[PREFLIGHT] GPU 不可用：SeedVR2 模型需要 NVIDIA CUDA / AMD ROCm / "
-            "Apple Silicon MPS 推理，任务将无法执行"
-        )
-    if not _ffmpeg_available:
-        logger.warning("[PREFLIGHT] FFmpeg 不可用：视频修复的解码/合成将失败（安装指引见 NOTICE 第 4 条）")
-
-    history_db: HistoryDB = app.state.history_db
-    await history_db.initialize()
-    logger.info("历史数据库已初始化")
-
-    task_queue: TaskQueue = app.state.task_queue
-    await task_queue.start()
-    logger.info("任务队列已启动")
-
-    model_registry.add_listener(_bridge_model_status_to_sse)
-    app.state._bridge_model_status_to_sse = _bridge_model_status_to_sse
-    logger.info("已注册模型状态 SSE 桥接监听器")
-
-    # P2-11：任务进度事件接线——task_state_store 的每次状态更新经节流后发布到
-    # task_event_bus（按 task_id 分片），SSE /progress 端点由 0.5s 轮询转事件驱动
-    from app.integrated_app.services.task_events import task_event_bus
-    from app.integrated_app.services.task_state import task_state_store
-
-    _last_progress_publish: dict[str, float] = {}
-
-    def _publish_task_progress(task_id: str, state: dict) -> None:
-        status = state.get("status")
-        if status in ("completed", "failed", "cancelled"):
-            _last_progress_publish.pop(task_id, None)
-            task_event_bus.publish_final(
-                task_id,
-                {
-                    "task_id": task_id,
-                    "status": status,
-                    "progress": state.get("progress", 0),
-                    "output_path": state.get("output_path"),
-                    "error": state.get("error"),
-                    "processing_time": state.get("processing_time", 0),
-                    "task_type": state.get("task_type", "single"),
-                    "message": state.get("message", ""),
-                },
-            )
-            return
-        now = time.monotonic()
-        if now - _last_progress_publish.get(task_id, 0.0) < 1.0:
-            return  # 进度事件按任务节流到 1s，避免逐帧刷爆订阅者队列
-        _last_progress_publish[task_id] = now
-        task_event_bus.publish(
-            task_id,
-            {
-                "task_id": task_id,
-                "status": status,
-                "progress": state.get("progress", 0),
-                "current_frame": state.get("current_frame", 0),
-                "total_frames": state.get("total_frames", 0),
-                "task_type": state.get("task_type", "single"),
-                "message": state.get("message", ""),
-                "processing_time": state.get("processing_time", 0),
-            },
-        )
-
-    task_state_store.set_progress_notifier(_publish_task_progress)
-    logger.info("任务进度事件总线已接线（SSE 进度推送化，P2-11）")
-
-    try:
-        from app.integrated_app.routes.restore import unified as unified_routes
-
-        # 先清理卡死的 processing 任务，再恢复可恢复的任务
-        _task_cfg = config.get("runtime", {}).get("task", {})
-        stale_threshold = int(_task_cfg.get("stale_threshold_minutes", 30) or 0)
-        cleaned_count = await unified_routes.cleanup_stale_tasks(
-            history_db, threshold_minutes=stale_threshold if stale_threshold > 0 else 10**9
-        )
-        if cleaned_count:
-            logger.info(f"已清理 {cleaned_count} 个卡死的 processing 任务")
-
-        auto_recover = config.get("runtime", {}).get("task", {}).get("auto_recover", False)
-        if auto_recover:
-            recovered_count = await unified_routes.recover_tasks(history_db, task_queue, config)
-            if recovered_count:
-                logger.info(f"已从数据库恢复 {recovered_count} 个未完成任务")
-        else:
-            logger.info("启动任务自动恢复已关闭 (runtime.task.auto_recover=false)")
-    except Exception as e:
-        logger.warning(f"恢复未完成任务失败: {e}")
-
-    # 初始化断点续跑管理器并扫描待恢复的 checkpoint
-    try:
-        from app.integrated_app.checkpoint import TaskCheckpoint
-
-        task_cfg = config.get("runtime", {}).get("task", {})
-        ckpt_dir = task_cfg.get("checkpoint_dir", "data/checkpoints")
-        project_root_for_ckpt = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        checkpoint_mgr = TaskCheckpoint(os.path.join(project_root_for_ckpt, ckpt_dir))
-        # 启动孤儿扫描（数据治理 P2-1）：失败/中断任务残留的 checkpoint JSON
-        # 超过 TTL 即清理；仅处理 *.json，不触碰同目录下训练子系统的 .pt 快照
-        ckpt_ttl_minutes = int(task_cfg.get("checkpoint_ttl_minutes", 1440) or 0)
-        if ckpt_ttl_minutes > 0:
-            stale_removed = checkpoint_mgr.remove_stale_checkpoints(ckpt_ttl_minutes * 60)
-            if stale_removed:
-                logger.info(f"启动孤儿 checkpoint 扫描: 清理 {stale_removed} 个超过 {ckpt_ttl_minutes} 分钟的残留 JSON")
-        pending_checkpoints = checkpoint_mgr.list_checkpoints()
-        if pending_checkpoints:
-            logger.info(f"发现 {len(pending_checkpoints)} 个待恢复的批量任务 checkpoint")
-        app.state.checkpoint_mgr = checkpoint_mgr
-    except Exception as e:
-        logger.warning(f"初始化断点续跑管理器失败: {e}")
-        app.state.checkpoint_mgr = None
-
-    file_cache: FileCache = app.state.file_cache
-    file_cache.start_cleanup_task(interval=3600)
-
-    # 周期性后台循环体收敛在 lifecycle/background_tasks.py（依赖注入，可单测）；
-    # 本处只保留装配职责：解析配置阈值 + create_task + 挂载 app.state
-    from app.integrated_app.lifecycle.background_tasks import (
-        periodic_model_idle_unload,
-        periodic_stale_cleanup,
-        progress_stall_watchdog,
+    h = hashlib.sha256()
+    root = Path(static_dir)
+    files = sorted(
+        list((root / "js").rglob("*.js")) + list((root / "css").glob("*.css")),
+        key=lambda p: str(p),
     )
-
-    # 启动定期清理卡死任务的后台任务（每5分钟检查一次，阈值 runtime.task.stale_threshold_minutes）
-    # 后续建议 R2：同循环周期执行孤儿 checkpoint 清扫（启动扫描的长驻进程补位）
-    stale_cleanup_task = asyncio.create_task(
-        periodic_stale_cleanup(
-            history_db,
-            get_queue=lambda: app.state.task_queue,
-            last_progress_publish=_last_progress_publish,
-            threshold_minutes=int(config.get("runtime", {}).get("task", {}).get("stale_threshold_minutes", 30) or 0),
-            get_checkpoint_mgr=lambda: getattr(app.state, "checkpoint_mgr", None),
-            checkpoint_ttl_minutes=int(
-                config.get("runtime", {}).get("task", {}).get("checkpoint_ttl_minutes", 1440) or 0
-            ),
-        )
-    )
-    app.state.stale_cleanup_task = stale_cleanup_task
-
-    # 进度停滞看门狗（P1-8）：唯一 worker 被单个挂死的推理任务无限占用时，
-    # 依据任务状态缓存签名 (progress, message, current_frame/current_index/current_file)
-    # 是否变化判定停滞，超过阈值自动 request_cancel（引擎在阶段检查点协作退出）。
-    stall_minutes = int(config.get("runtime", {}).get("task", {}).get("progress_stall_timeout_minutes", 30) or 0)
-    if stall_minutes > 0:
-        app.state.progress_watchdog_task = asyncio.create_task(
-            progress_stall_watchdog(get_queue=lambda: app.state.task_queue, stall_minutes=stall_minutes)
-        )
-        logger.info(f"进度停滞看门狗已启用（阈值 {stall_minutes} 分钟）")
-
-    # outputs/ 保留策略清理（P0-1）：启动先执行一次回收残留，再挂周期任务。
-    # 推理任务运行期间跳过，避免与活动任务的临时帧写入竞争
-    try:
-        from app.integrated_app.services.output_retention import (
-            cleanup_outputs_once,
-            cleanup_watermark_dirs,
-            periodic_output_cleanup,
-        )
-
-        retention_cfg = config.get("retention", {}) or {}
-        outputs_dir = os.path.join(os.getcwd(), "outputs")
-        max_age_days = int(retention_cfg.get("outputs_max_age_days", 14) or 0)
-        max_files = int(retention_cfg.get("outputs_max_files", 0) or 0)
-        # 水位清理（成本治理 P1-1）：默认输出模板可能把成品写到 outputs/ 之外
-        # （如 {input_dir}/restored/），磁盘剩余低于 disk_min_free_gb 时对历史
-        # 任务实际输出目录按同样年龄规则触发清理，删除前经全局 SSE 广播通知
-        watermark_min_free = float(retention_cfg.get("disk_min_free_gb", 5.0) or 0)
-
-        # pinned 豁免清单（数据治理 P1-5）：用户「标记保留」的输出文件被
-        # 年龄/数量/水位清理共同豁免
-        async def _pinned_keep_paths() -> set[str]:
-            return await app.state.history_db.get_pinned_output_paths()
-
-        pinned_paths: set[str] | None = None
+    for fp in files:
+        if "vendor" in fp.parts or fp.name == "style.css":
+            continue
         try:
-            pinned_paths = await _pinned_keep_paths()
-        except Exception as e:
-            logger.warning(f"启动时获取 pinned 豁免清单失败（本轮不豁免）: {e}")
-
-        if max_age_days > 0 or max_files > 0:
-            removed, freed = await asyncio.to_thread(
-                cleanup_outputs_once, outputs_dir, max_age_days, max_files, pinned_paths
-            )
-            if removed:
-                logger.info(f"启动 outputs 清理: 删除 {removed} 个过期文件，释放 {freed / (1024 * 1024):.1f}MB")
-
-            def _outputs_busy() -> bool:
-                current = app.state.task_queue.current_task_id
-                return (current() if callable(current) else current) is not None
-
-            # SSE 广播通道（水位通知 + 清理计划广播共用；线程安全 publish）
-            from app.integrated_app.routes.system.sse import event_bus as sse_event_bus
-
-            watermark_notify = None
-            list_output_dirs = None
-            if watermark_min_free > 0 and max_age_days > 0:
-
-                def _notify_watermark(dir_path: str, info: dict) -> None:
-                    """水位清理删除前广播系统通知（SSE event_bus 线程安全发布）。"""
-                    sse_event_bus.publish(
-                        "system_notice",
-                        {
-                            "level": "warning",
-                            "kind": "retention_disk_floor",
-                            "message": (
-                                f"磁盘剩余 {info.get('free_gb', 0):.1f}GB 低于水位 "
-                                f"{info.get('min_free_gb', 0):.1f}GB，将按保留策略清理输出目录 "
-                                f"{dir_path} 中超过 {max_age_days} 天的旧文件"
-                            ),
-                            "dir": dir_path,
-                            **info,
-                        },
-                    )
-
-                watermark_notify = _notify_watermark
-
-                async def _list_output_dirs() -> list[str]:
-                    return await app.state.history_db.distinct_output_dirs()
-
-                list_output_dirs = _list_output_dirs
-
-                # 启动时先做一次水位清理，避免带压接受新任务
-                try:
-                    wm_dirs = await _list_output_dirs()
-                    if wm_dirs:
-                        wm_removed, wm_freed = await asyncio.to_thread(
-                            cleanup_watermark_dirs, wm_dirs, watermark_min_free, max_age_days, _notify_watermark
-                        )
-                        if wm_removed:
-                            logger.info(
-                                f"启动水位清理: 删除 {wm_removed} 个超龄输出文件，"
-                                f"释放 {wm_freed / (1024 * 1024):.1f}MB（水位 {watermark_min_free:.1f}GB）"
-                            )
-                except Exception as e:
-                    logger.warning(f"启动水位清理失败（不影响服务启动）: {e}")
-
-            cleanup_interval = int(retention_cfg.get("outputs_cleanup_interval_seconds", 3600) or 0)
-
-            def _notify_cleanup_plan(victims: list[str]) -> None:
-                """outputs 周期清理删除前广播「即将清理清单」（数据治理 P1-5，SSE 线程安全发布）。"""
-                sse_event_bus.publish(
-                    "system_notice",
-                    {
-                        "level": "warning",
-                        "kind": "retention_cleanup_plan",
-                        "message": f"保留策略即将清理 {len(victims)} 个过期输出文件（可在历史页标记保留以免除）",
-                        "total": len(victims),
-                        "files": victims[:50],
-                    },
-                )
-
-            output_cleanup_task = asyncio.create_task(
-                periodic_output_cleanup(
-                    outputs_dir,
-                    max_age_days,
-                    max_files,
-                    cleanup_interval,
-                    is_busy=_outputs_busy,
-                    watermark_min_free_gb=watermark_min_free,
-                    list_output_dirs=list_output_dirs,
-                    notify=watermark_notify,
-                    keep_paths_provider=_pinned_keep_paths,
-                    notify_plan=_notify_cleanup_plan,
-                )
-            )
-            app.state.output_cleanup_task = output_cleanup_task
-            logger.info(
-                # 磁盘「水位」刻意写成 disk_floor：与数字水印同名会让「日志无水印字样」无法字面判定
-                f"outputs 保留策略已启用: max_age_days={max_age_days}, max_files={max_files}, "
-                f"interval={cleanup_interval}s, disk_floor_gb={watermark_min_free:.1f}"
-            )
-    except Exception as e:
-        logger.warning(f"outputs 保留策略清理初始化失败（不影响服务启动）: {e}")
-
-    # uploads/ 留存策略清理（数据治理 P0-1）：原始上传按 uploads_max_age_days
-    # （默认 7 天，隐私敏感面比产物更短），restored/ 成品子树与 outputs 同策略；
-    # 启动先补清一次（覆盖服务关闭期间的漏清），再挂周期任务（与 outputs 共用
-    # 清理间隔与忙碌跳过，避免与活动任务的文件写入竞争）。
-    try:
-        from app.integrated_app.services.output_retention import cleanup_uploads_once, periodic_uploads_cleanup
-
-        retention_cfg = config.get("retention", {}) or {}
-        uploads_age_days = int(retention_cfg.get("uploads_max_age_days", 7) or 0)
-        restored_age_days = int(retention_cfg.get("outputs_max_age_days", 14) or 0)
-        if uploads_age_days > 0 or restored_age_days > 0:
-            uploads_dir = os.path.join(os.getcwd(), "data", "uploads")
-            removed, freed = await asyncio.to_thread(
-                cleanup_uploads_once, uploads_dir, uploads_age_days, restored_age_days
-            )
-            if removed:
-                logger.info(f"启动 uploads 清理: 删除 {removed} 个过期文件，释放 {freed / (1024 * 1024):.1f}MB")
-
-            def _uploads_busy() -> bool:
-                current = app.state.task_queue.current_task_id
-                return (current() if callable(current) else current) is not None
-
-            uploads_cleanup_task = asyncio.create_task(
-                periodic_uploads_cleanup(
-                    uploads_dir,
-                    uploads_age_days,
-                    restored_age_days,
-                    int(retention_cfg.get("outputs_cleanup_interval_seconds", 3600) or 0),
-                    is_busy=_uploads_busy,
-                )
-            )
-            app.state.uploads_cleanup_task = uploads_cleanup_task
-            logger.info(
-                f"uploads 保留策略已启用: uploads_max_age_days={uploads_age_days}, "
-                f"restored_max_age_days={restored_age_days}"
-            )
-    except Exception as e:
-        logger.warning(f"uploads 保留策略清理初始化失败（不影响服务启动）: {e}")
-
-    # 模型空闲超时自动卸载（P1-2）：cache_model 驻留模型时，
-    # 空闲超过阈值自动卸载释放 GPU/CPU 资源，兼顾跨任务复用与资源可用性
-    idle_unload_minutes = int(config.get("model", {}).get("idle_unload_minutes", 15) or 0)
-    if idle_unload_minutes > 0:
-        app.state.model_idle_unload_task = asyncio.create_task(
-            periodic_model_idle_unload(
-                get_queue=lambda: app.state.task_queue,
-                model_manager=app.state.model_manager,
-                idle_minutes=idle_unload_minutes,
-            )
-        )
-        logger.info(f"模型空闲自动卸载已启用: {idle_unload_minutes} 分钟无任务即卸载")
-
-    # 输出质量劣化自动回滚钩子（评估 A3 整改）：质量熔断打开时卸载当前模型权重——
-    # 下次任务重新走哈希白名单校验加载，坏权重/坏采样状态不跨劣化复用。
-    # 与空闲卸载同纪律：队列有任务运行中不卸载，轮询等待（上限=熔断冷却期）。
-    quality_cfg = config.get("runtime", {}).get("quality", {}) or {}
-    if quality_cfg.get("enabled", True):
-        _model_manager = app.state.model_manager
-
-        async def _rollback_unload_when_idle(max_wait_seconds: float) -> None:
-            waited = 0.0
-            poll_interval = 2.0
-            while waited < max_wait_seconds:
-                queue = getattr(app.state, "task_queue", None)
-                current = getattr(queue, "current_task_id", None) if queue is not None else None
-                task_running = (current() if callable(current) else current) is not None
-                if not task_running:
-                    if _model_manager is not None:
-                        logger.warning("质量劣化自动回滚：卸载当前模型权重（下次任务重新走哈希白名单校验加载）")
-                        await _model_manager.unload_model()
-                    else:
-                        logger.warning("质量劣化自动回滚：模型管理器不可用，跳过卸载")
-                    return
-                await asyncio.sleep(poll_interval)
-                waited += poll_interval
-            logger.warning("质量劣化自动回滚：等待队列空闲超时，本次跳过卸载（熔断保持打开）")
-
-        def _quality_rollback_hook(reason: dict) -> None:
-            # 熔断打开瞬间调度回滚协程；等待上限=冷却期。
-            # 须在运行中的事件循环里才可 create_task（同步上下文/测试环境无 loop
-            # 时跳过并告警——熔断与 503 提交闸仍然生效，回滚由下次触发补做）。
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                logger.warning("质量劣化自动回滚：当前无运行中的事件循环，跳过调度（熔断保持打开）")
-                return
-            cooldown = max(float(reason.get("remaining_seconds") or 600.0), 60.0)
-            loop.create_task(_rollback_unload_when_idle(max_wait_seconds=cooldown))
-
-        try:
-            # restore_service 会链式导入 engines/*，引擎顶层 import torch/common。
-            # 瘦包（bootstrap，无 torch 或未随包带 common）下缺依赖不能让 lifespan
-            # 失败：跳过质量熔断回滚钩子，应用仍在引导态可启动、可进下载管理。
-            from app.integrated_app.services.restore_service import quality_breaker
-        except ImportError as exc:
-            logger.warning(f"输出质量劣化熔断不可用（推理引擎依赖缺失）: {exc}")
-        else:
-            quality_breaker.register_rollback_hook(_quality_rollback_hook)
-            logger.info("输出质量劣化熔断已启用（阈值告警 + 自动回滚钩子已挂载）")
-
-    backend_value = gpu_manager.backend.value if gpu_manager.backend else "unavailable"
-    logger.info(f"GPU 后端: {backend_value}, 设备: {gpu_manager.device_name}")
-
-    if gpu_manager.is_gpu_available and config.get("model", {}).get("auto_load", True):
-        try:
-            model_manager = app.state.model_manager
-            if model_manager is None:
-                logger.warning("模型管理器不可用（引导态），跳过模型自动加载")
-                raise RuntimeError("model manager unavailable")
-            await model_manager.load_model()
-            logger.info("模型自动加载完成")
-        except Exception as e:
-            logger.warning(f"自动加载模型失败: {e}")
-    elif not gpu_manager.is_gpu_available:
-        logger.warning("未检测到 NVIDIA GPU，跳过模型自动加载（降级模式）")
-
-    host = config.get("server", {}).get("host", "127.0.0.1")
-    port = config.get("server", {}).get("port", 7870)
-    if config.get("server", {}).get("auto_open_browser", True):
-        url = f"http://{host}:{port}"
-        asyncio.get_running_loop().call_later(1.5, lambda: webbrowser.open(url))
-        logger.info(f"将在浏览器中打开: {url}")
-
-    logger.info(f"SeedVR2已启动: http://{host}:{port}")
-
-    yield
-
-    # 关闭逻辑统一走 shutdown_components（桌面端 B-5：本机 shutdown 端点共用）
-    await shutdown_components(app)
+            h.update(str(fp.relative_to(root)).replace("\\", "/").encode("utf-8"))
+            h.update(fp.read_bytes())
+        except OSError:
+            continue
+    return h.hexdigest()[:12]
 
 
 def create_app(config: dict | None = None) -> FastAPI:
@@ -878,6 +153,7 @@ def create_app(config: dict | None = None) -> FastAPI:
         redoc_url="/redoc" if enable_docs else None,
         openapi_url="/openapi.json" if enable_docs else None,
     )
+    install_healthz(app, "SeedVR2-Turbo", str(get_app_version()), model_state="see /api/system/health")
 
     allowed_origins = config.get("server", {}).get(
         "allowed_origins", ["http://127.0.0.1:7870", "http://localhost:7870"]
@@ -888,13 +164,6 @@ def create_app(config: dict | None = None) -> FastAPI:
     if env_origins:
         allowed_origins = [origin.strip() for origin in env_origins.split(",") if origin.strip()]
     allow_credentials = "*" not in allowed_origins
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=allowed_origins,
-        allow_credentials=allow_credentials,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     app.add_middleware(CSRFMiddleware)
 
@@ -949,6 +218,9 @@ def create_app(config: dict | None = None) -> FastAPI:
     register_error_handlers(app)
 
     app.state.config = config
+    from app.integrated_app.lifecycle.task_scheduler import TaskScheduler
+
+    app.state.task_scheduler = TaskScheduler()
     # 引导态下 ModelManager 为 None（缺 torch），此时只有下载管理页可用
     app.state.model_manager = ModelManager(config) if ModelManager is not None else None
     app.state.gpu_backend = gpu_manager
@@ -985,6 +257,7 @@ def create_app(config: dict | None = None) -> FastAPI:
             loader=jinja2.FileSystemLoader(templates_dir),
             autoescape=jinja2.select_autoescape(["html", "xml"]),
         )
+        env.globals["asset_v"] = _compute_asset_version(static_dir)
         app.state.jinja_env = env
     else:
         logger.warning(f"模板目录不存在: {templates_dir}")
@@ -1091,11 +364,47 @@ def create_app(config: dict | None = None) -> FastAPI:
                 Exception: 任务提交失败时返回错误信息。
             """
             try:
-                task_id = _engine_scheduler.submit(
+                # P0：引擎提交入口同样受路径白名单约束（与 /api/restore 同源），
+                # 避免成为绕过 PathGuard 直接提交任意本地路径的旁路
+                from app.integrated_app.security.path_guard import build_default_path_guard
+
+                _allowed_dirs = ((config.get("runtime", {}) or {}).get("security", {}) or {}).get(
+                    "allowed_base_dirs", ["outputs/", "data/uploads/"]
+                )
+                _guard = build_default_path_guard(os.getcwd(), list(_allowed_dirs))
+                if not input_path or not _guard.is_safe_path(input_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输入路径不在允许的目录范围内",
+                        status=403,
+                    )
+                if output_path and not _guard.is_safe_path(output_path):
+                    return respond_error(
+                        code="PATH_NOT_ALLOWED",
+                        message="输出路径不在允许的目录范围内",
+                        status=403,
+                    )
+                task_id = _engine_scheduler.prepare(
                     engine_name=engine_name,
                     input_path=input_path,
                     output_path=output_path,
                 )
+                # P3-e：经统一 TaskQueue 单 worker 串行执行——历史实现走调度器自有
+                # ThreadPoolExecutor，与主队列并行推理会抢同一张 GPU（两份模型同时驻留）
+                from app.integrated_app.exceptions import TaskQueueFullError
+
+                try:
+                    await app.state.task_queue.submit(
+                        task_id,
+                        lambda tid=task_id: asyncio.to_thread(_engine_scheduler.execute, tid),
+                    )
+                except TaskQueueFullError as e:
+                    _engine_scheduler.mark_error(task_id, e.message)
+                    return respond_error(
+                        code="TASK_QUEUE_FULL",
+                        message=e.message,
+                        status=503,
+                    )
                 return respond_success({"task_id": task_id})
             except Exception:
                 logger.exception("引擎任务提交失败")
@@ -1155,52 +464,39 @@ def create_app(config: dict | None = None) -> FastAPI:
     # W3C traceparent 传播（P3-8，LIFO 最先执行：完整覆盖全部中间件与 handler 的日志上下文）
     app.add_middleware(TracingMiddleware)
 
+    # 静态资源 gzip（仅 /static/ 下的 CSS/JS/JSON/SVG，不触碰 HTML/API/SSE）：
+    # 必须注册在 SecurityHeadersMiddleware 之前（LIFO 下更靠内），
+    # 以保持「安全响应头中间件最后注册 = 最外层」的既有不变量。
+    app.add_middleware(StaticGZipMiddleware)
+    app.add_middleware(HtmlNoCacheMiddleware)
+
     # 安全响应头中间件（M-02）：最外层，确保全部响应（含 401/403/429）携带 CSP 等安全头。
     # 必须最后注册（Starlette add_middleware 为 LIFO，最后添加 = 最先执行 / 响应最后装配）。
     app.add_middleware(SecurityHeadersMiddleware, config=config)
 
-    return app
-
-
-def _kill_port_process(port: int) -> bool:
-    """尝试终止占用指定端口的进程（Windows 平台专用）。
-
-    使用 netstat 命令查找 LISTENING 状态占用指定端口的进程 PID，
-    然后使用 taskkill /F 强制终止该进程。
-
-    Args:
-        port: 要释放的端口号，如 7870。
-
-    Returns:
-        bool: 成功找到并终止进程返回 True，未找到或终止失败返回 False。
-
-    Note:
-        - 仅在 Windows 平台有效，依赖 netstat 和 taskkill 系统命令
-        - 终止后等待1秒让端口释放
-        - 此函数仅在端口被占用且需要自动释放时调用
-    """
-    import subprocess
+    # P1-6：CORS 必须位于最外层（LIFO 下最后注册 = 最先执行）——历史实现把它注册在
+    # 最前面（最内层），导致 CSRF 403 / BasicAuth 401 / RateLimit 429 等中间件直接
+    # 产生的响应不带 CORS 头，且开启 BasicAuth 时浏览器 OPTIONS 预检会被 401 拦截。
+    # 放在最外层后：预检由 CORSMiddleware 直接应答，内层任何响应都会补上 CORS 头。
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=allow_credentials,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     try:
-        result = subprocess.run(
-            ["netstat", "-ano"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        for line in result.stdout.splitlines():
-            if f":{port}" in line and "LISTENING" in line:
-                parts = line.strip().split()
-                pid = int(parts[-1])
-                logger.warning(f"端口 {port} 被进程 PID={pid} 占用，尝试终止...")
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=5)
-                import time
+        from pathlib import Path
 
-                time.sleep(1)
-                return True
-    except Exception as e:
-        logger.warning(f"终止端口占用进程失败: {e}")
-    return False
+        from app.integrated_app.family_licensing import register_license_routes
+
+        _license_root = Path(PROJECT_ROOT)
+        register_license_routes(app, _license_root, _license_root / "data" / "licenses")
+    except Exception as exc:  # noqa: BLE001 - 许可页缺失不得阻断主应用
+        logger.warning("[create_app] 许可路由挂载失败: %s", exc)
+
+    return app
 
 
 def find_available_port(start_port: int, max_attempts: int = 200) -> int:
@@ -1287,20 +583,24 @@ def main() -> None:
             reload=debug,
         )
     except OSError as e:
+        # 端口在探测与绑定之间被其它进程抢占：只顺延端口重试一次，
+        # 绝不终止任何外部进程（进程所有权不属于本应用）。
         if "10048" in str(e) or "already in use" in str(e).lower():
-            logger.warning(f"端口 {port} 已被占用，尝试自动终止占用进程...")
-            if _kill_port_process(port):
-                logger.info(f"端口 {port} 已释放，重新启动服务器...")
-                uvicorn.run(
-                    app,
-                    host=host,
-                    port=port,
-                    log_level=log_level.lower(),
-                    reload=debug,
-                )
-            else:
-                logger.error(f"无法释放端口 {port}，请手动终止占用进程后重试")
-                raise
+            logger.warning(f"端口 {port} 在启动瞬间被占用，自动顺延到下一个可用端口")
+            next_port = find_available_port(port + 1)
+            logger.info(f"改用端口 {next_port} 重新启动服务器")
+            config["server"]["port"] = next_port
+            origins = config["server"].setdefault("allowed_origins", [])
+            origin = f"http://{host}:{next_port}"
+            if origin not in origins:
+                origins.append(origin)
+            uvicorn.run(
+                app,
+                host=host,
+                port=next_port,
+                log_level=log_level.lower(),
+                reload=debug,
+            )
         else:
             raise
 

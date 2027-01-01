@@ -1,0 +1,25 @@
+{
+  "schema_version": "svr06-measure/1",
+  "generated_at": "2026-12-06T09:55:55+08:00",
+  "model": "3b",
+  "precision": "fp8",
+  "resolution": 1280,
+  "gpu": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "total_vram_gb": 11.91,
+  "load_seconds": 3.25,
+  "runs": 5,
+  "seconds": [
+    42.38,
+    15.07,
+    15.56,
+    13.96,
+    13.49
+  ],
+  "warmup_seconds": 42.38,
+  "p50_seconds": 14.52,
+  "p95_seconds": 15.56,
+  "max_memory_allocated_gb": 4.57,
+  "max_memory_reserved_gb": 8.2,
+  "status": "MEASURED",
+  "source": "clean window before TTS/ComfyUI compute contention"
+}

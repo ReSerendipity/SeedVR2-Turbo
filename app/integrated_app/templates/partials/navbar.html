@@ -1,0 +1,102 @@
+{# partials/navbar.html — 顶部导航栏 + 字体/主题/语言切换 + 移动端导航遮罩（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+    <!-- ===== 顶部导航栏（三区布局：品牌 / 标题 / 操作区?===== -->
+    <header class="sv-navbar-wrapper">
+    <nav class="sv-navbar">
+        <a href="/" class="sv-navbar-brand">
+            <svg class="brand-logo" width="22" height="22" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="7" fill="currentColor"/><text x="16" y="22" font-family="Georgia,serif" font-size="17" font-style="italic" fill="#faf7f2" text-anchor="middle">S</text></svg>
+            <span class="brand-text">SeedVR2<span class="brand-dot">.</span></span>
+        </a>
+
+        <ul class="sv-navbar-nav" id="mainNav">
+            <li>
+                <a href="/" class="sv-nav-link {% if active_page == 'index' %}active{% endif %}">
+                    <i class="bi bi-house-door nav-icon"></i>
+                    <span>{{ t('nav.home') }}</span>
+                </a>
+            </li>
+            <li>
+                <a href="/restore" class="sv-nav-link {% if active_page == 'restore' %}active{% endif %}">
+                    <i class="bi bi-magic nav-icon"></i>
+                    <span>{{ t('nav.restore') }}</span>
+                </a>
+            </li>
+            <li>
+                <a href="/history" class="sv-nav-link {% if active_page == 'history' %}active{% endif %}">
+                    <i class="bi bi-clock-history nav-icon"></i>
+                    <span>{{ t('nav.history') }}</span>
+                </a>
+            </li>
+            <li>
+                <a href="/system-status" class="sv-nav-link {% if active_page == 'system' %}active{% endif %}">
+                    <i class="bi bi-cpu nav-icon"></i>
+                    <span>{{ t('nav.system') }}</span>
+                </a>
+            </li>
+            <li>
+                <a href="/settings" class="sv-nav-link {% if active_page == 'settings' %}active{% endif %}">
+                    <i class="bi bi-gear nav-icon"></i>
+                    <span>{{ t('nav.settings') }}</span>
+                </a>
+            </li>
+            <li>
+                <a href="/downloads" class="sv-nav-link {% if active_page == 'downloads' %}active{% endif %}">
+                    <i class="bi bi-cloud-arrow-down nav-icon"></i>
+                    <span>{{ t('nav.downloads') }}</span>
+                </a>
+            </li>
+        </ul>
+
+        <div class="sv-navbar-actions">
+            <!-- D8 任务中心：进行中任务角标 + 跨页任务抽屉 -->
+            <button class="sv-nav-icon-btn" id="btnTaskCenter" type="button"
+                    aria-label="{{ t('nav.tasks') }}" title="{{ t('nav.tasks') }}" aria-haspopup="true" aria-expanded="false">
+                <i class="bi bi-list-task" aria-hidden="true"></i>
+                <span class="sv-task-badge sv-hidden" id="taskCenterBadge">0</span>
+            </button>
+            <div class="sv-task-drawer sv-hidden" id="taskCenterDrawer" role="dialog" aria-label="{{ t('nav.tasks') }}">
+                <div class="sv-task-drawer-head">
+                    <strong>{{ t('nav.tasks') }}</strong>
+                    <button type="button" class="sv-btn sv-btn-icon sv-btn-outline" id="btnTaskCenterClose" aria-label="{{ t('common.close') }}"><i class="bi bi-x"></i></button>
+                </div>
+                <div class="sv-task-drawer-body" id="taskCenterBody">
+                    <p class="sv-task-empty">{{ t('history.no_records') }}</p>
+                </div>
+            </div>
+
+            <!-- 标题字体切换下拉 -->
+            <div class="sv-font-dropdown" id="fontDropdown">
+                <button class="sv-nav-icon-btn" id="btnFontSwitch" aria-label="{{ t('common.switch_font') }}" title="{{ t('common.switch_font') }}" aria-haspopup="true" aria-expanded="false">
+                    <span class="sv-font-dd-glyph">Aa</span>
+                </button>
+                <div class="sv-font-menu" id="fontMenu" role="menu"></div>
+            </div>
+
+            <!-- 主题切换按钮 -->
+            <button class="sv-theme-toggle" id="btnThemeToggle" aria-label="{{ t('common.switch_theme') }}" title="{{ t('common.switch_theme') }}">
+                <i class="bi bi-moon-stars-fill" id="themeIcon"></i>
+            </button>
+
+            <!-- 语言切换下拉菜单 -->
+            <div class="sv-locale-dropdown" id="localeDropdown">
+                <button class="sv-nav-icon-btn sv-nav-icon-btn--labeled" id="btnLocaleSwitch" aria-label="{{ t('common.switch_language') }}" title="{{ t('common.switch_language') }}" aria-haspopup="true" aria-expanded="false">
+                    <i class="bi bi-translate" aria-hidden="true"></i>
+                    <span class="sv-locale-code">{% if current_locale == 'zh' %}简中{% elif current_locale == 'zh-TW' %}繁中{% elif current_locale == 'en' %}EN{% elif current_locale == 'ja' %}日本語{% else %}FR{% endif %}</span>
+                </button>
+                <div class="sv-locale-menu" id="localeMenu" role="menu">
+                    <button class="sv-locale-item {% if current_locale == 'zh' %}active{% endif %}" data-locale="zh" role="menuitem">简中</button>
+                    <button class="sv-locale-item {% if current_locale == 'zh-TW' %}active{% endif %}" data-locale="zh-TW" role="menuitem">繁體中文</button>
+                    <button class="sv-locale-item {% if current_locale == 'en' %}active{% endif %}" data-locale="en" role="menuitem">English</button>
+                    <button class="sv-locale-item {% if current_locale == 'ja' %}active{% endif %}" data-locale="ja" role="menuitem">日本語</button>
+                    <button class="sv-locale-item {% if current_locale == 'fr' %}active{% endif %}" data-locale="fr" role="menuitem">Français</button>
+                </div>
+            </div>
+
+            <button class="sv-btn sv-btn-icon sv-btn-outline sv-md-hidden" id="btnToggleNav"
+                    aria-label="{{ t('common.menu') }}" title="{{ t('common.menu') }}">
+                <i class="bi bi-list"></i>
+            </button>
+        </div>
+    </nav>
+    </header>
+
+    <div class="sv-mobile-nav-overlay" id="mobileNavOverlay" aria-hidden="true"></div>

@@ -32,9 +32,9 @@
 
 | 控制项 | 实现方式 | 状态 |
 |---|---|---|
-| 制品校验 | `SHA256SUMS.txt` + Ed25519 签名完整性清单（`integrity_manifest.json`）+ SLSA 构建出处证明 | ✅ |
+| 制品校验 | 单文件安装器：随附 `SeedVR2-Setup-v<ver>.exe.sha256`；便携分卷包：`SHA256SUMS.txt` + Ed25519 签名完整性清单（`integrity_manifest.json`）+ SLSA 构建出处证明 | ✅ |
 | GPG 分离签名 | 已退出发布链路（2026-10-18，PR #164 删除 `gpg-signed-release.yml` 与 `sign-release` job；v1.6.1 起 Release 不再附带 `SHA256SUMS.gpg`） | — |
 | 制品不可变 | Immutable Release Artifacts | ✅ |
 
 ---
-*最后更新：2026-10-21*
+*最后更新：2027-01-01*

@@ -602,10 +602,17 @@ class ModelManager:
 
         # P1-5：加载中状态经 model_status 事件广播（SSE 客户端可感知）
         model_registry.set_load_in_progress(True)
+        engine = SeedVR2Engine(self.config)
         try:
-            engine = SeedVR2Engine(self.config)
             await engine.load_model(model_size=model_size, device=device, precision=precision)
-
+        except BaseException:
+            # P2-19：加载失败/被取消时释放引擎可能已占用的 GPU/CPU 资源，再向上抛出
+            try:
+                await engine.unload_model()
+            except Exception as cleanup_err:  # noqa: BLE001 — 清理失败不掩盖原始异常
+                logger.warning(f"模型加载失败后清理引擎资源失败（忽略）: {cleanup_err}")
+            raise
+        else:
             model_registry.set_engine(engine)
             self._engine = engine  # type: ignore[assignment]
         finally:

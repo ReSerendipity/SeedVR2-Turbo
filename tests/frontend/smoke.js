@@ -13,6 +13,7 @@
 //   7. 跨页面 html[lang]/data-theme 一致、导航互链
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 let JSDOM;
 try {
@@ -21,6 +22,23 @@ try {
   console.error('jsdom 未安装。请执行: npm install（package.json 已声明 jsdom devDependency）');
   process.exit(2);
 }
+
+// 每次运行都用当前模板重新渲染离线快照，避免陈旧 _rendered 让冒烟测试假绿
+(function renderCurrentTemplates() {
+    const py = [
+        ['../../.venv/Scripts/python.exe', ['../../scripts/render_pages.py']],
+        ['../../.venv/bin/python', ['../../scripts/render_pages.py']],
+        ['python3', ['../../scripts/render_pages.py']],
+        ['python', ['../../scripts/render_pages.py']],
+    ];
+    for (const [cmd, args] of py) {
+        try {
+            execFileSync(cmd, args, { cwd: __dirname, stdio: 'pipe' });
+            return;
+        } catch (e) { /* 尝试下一个可用解释器 */ }
+    }
+    console.warn('[smoke] 未能重新渲染模板，继续使用已有 _rendered 快照');
+})();
 
 const RENDERED = path.join(__dirname, '_rendered');
 const PAGES = ['restore', 'index', 'history', 'settings'];
@@ -103,8 +121,18 @@ console.log('[restore-csp]');
   assert(/img-src[^;]*blob:/.test(csp), 'CSP 含 img-src blob:');
 
   const fontLinks = $$(d, 'link[href*="fonts.googleapis.com"]');
-  assert(fontLinks.length >= 1, '存在 Google Fonts 链接');
-  assert(fontLinks.every(l => l.getAttribute('media') === 'print' && l.getAttribute('onload')), '字体样式表异步加载（media="print" onload，陷阱 #13）');
+  assert(fontLinks.length === 0, '无阻塞式 Google Fonts 外链（装饰字体改为 app.js 按需注入，陷阱 #13）');
+
+  // CSP nonce 一致性（盲区补齐）：meta CSP 带 nonce 时，所有内联 <script> 必须带 nonce，
+  // 否则浏览器会静默拦下整段脚本（接口永不调用、页面无报错）。
+  const hasNonce = /'nonce-/.test(csp);
+  const inlineScripts = $$(d, 'script:not([src])');
+  if (hasNonce) {
+    const missing = inlineScripts.filter((s) => !s.getAttribute('nonce'));
+    assert(missing.length === 0, `内联脚本全部带 nonce（缺失 ${missing.length} 个）`);
+  } else {
+    assert(/'unsafe-inline'/.test(csp), '无 nonce 时 CSP 应回退 unsafe-inline（离线渲染兜底路径）');
+  }
 
   // 主题初始化脚本
   const themeScript = $$(d, 'script').find(s => s.textContent.includes('sv-theme'));
@@ -144,7 +172,7 @@ console.log('[history]');
   const d = dom.window.document;
 
   assert(!!$(d, '#btnRefresh') || html.includes('btnRefresh'), '历史页含 #btnRefresh');
-  assert(html.includes('htmx') || $(d, '[hx-get]') || $(d, '[hx-on]'), '历史页含 HTMX 声明（hx-get/hx-on）');
+  assert(!/\bhx-post=/.test(html) && html.includes('/static/js/pages/history.js'), '历史页取消按钮不再使用无 CSRF 的 hx-post');
   assert(!!$(d, 'table') || html.includes('<table'), '历史页含表格结构');
 }
 
@@ -157,8 +185,64 @@ console.log('[settings]');
   const inputs = $$(d, 'input, select');
   assert(inputs.length >= 3, `设置页含 ≥3 个 input/select（实际 ${inputs.length}）`);
   const forms = $$(d, 'form');
-  assert(forms.length >= 1, '设置页含表单');
-  assert(html.includes('sv-theme') || html.includes('theme'), '设置页含主题相关标记');
+  assert(forms.length === 0, '设置页无 <form>（语言/主题改为 select 直绑，改版后不再使用表单）');
+  assert(!!$(d, '#settingsTheme'), '设置页含 #settingsTheme 下拉');
+}
+
+/* ============ restore.html：禁止原生 confirm/prompt（D3 统一弹窗）+ C4 外置接线 ============ */
+console.log('[restore-dialogs]');
+{
+  const { html } = load('restore');
+  // C4：内联脚本已外置到 static/js/pages/restore-page.js；模板必须引用该外置文件（defer），
+  // 且原生 confirm/prompt 检查要同时覆盖模板 HTML 与外置脚本，防止外置后护栏形同虚设。
+  const scriptTags = (html.match(/<script\b[^>]*>/g) || []).filter((s) => s.includes('/static/js/pages/restore-page.js'));
+  assert(scriptTags.length === 1 && /\bdefer\b/.test(scriptTags[0]), 'restore 页以 defer 引用外置脚本 restore-page.js');
+  const extJsPath = path.join(__dirname, '../../app/integrated_app/static/js/pages/restore-page.js');
+  assert(fs.existsSync(extJsPath), '外置脚本 static/js/pages/restore-page.js 存在');
+  const extJs = fs.existsSync(extJsPath) ? fs.readFileSync(extJsPath, 'utf-8') : '';
+  const stripApi = (s) => s
+    .replace(/SeedVR2\.confirm(?:Async)?\s*\(/g, '')
+    .replace(/SeedVR2\.promptAsync\s*\(/g, '');
+  const combined = stripApi(html + '\n' + extJs);
+  assert(!/(^|[^.\w])confirm\s*\(/.test(combined), 'restore 页（含外置 JS）无原生 confirm（统一走 SeedVR2.confirmAsync）');
+  assert(!/(^|[^.\w])prompt\s*\(/.test(combined), 'restore 页（含外置 JS）无原生 prompt（统一走 SeedVR2.promptAsync）');
+}
+
+console.log('[restore-f3-section-hints]');
+{
+  const { dom } = load('restore');
+  const d = dom.window.document;
+  const descs = Array.from(d.querySelectorAll('.sv-adv-section-desc'));
+  assert(descs.length === 3, '高级参数三个分组各有「何时调整」说明（DiT/VAE/Upscaler，实际 ' + descs.length + '）');
+  assert(descs.every((el) => (el.textContent || '').trim().length > 10 && !/^restore\./.test((el.textContent || '').trim())), '分组说明已本地化且非裸键');
+}
+
+/* ============ E3：全部页面的脚本均已外置为 pages/*.js（defer 引用 + 文件存在） ============ */
+console.log('[pages-external-scripts]');
+{
+  const pageScripts = {
+    restore: 'restore-page.js',
+    index: 'index.js',
+    history: 'history.js',
+    settings: 'settings.js',
+    downloads: 'downloads.js',
+    'system-status': 'system_status.js',
+  };
+  const pagesDir = path.join(__dirname, '../../app/integrated_app/static/js/pages');
+  for (const page of PAGES) {
+    const { html } = load(page);
+    const file = pageScripts[page];
+    const tags = (html.match(/<script\b[^>]*>/g) || []).filter((s) => s.includes('/static/js/pages/' + file));
+    assert(tags.length === 1 && /\bdefer\b/.test(tags[0]), `${page}: 以 defer 引用外置脚本 pages/${file}`);
+    assert(fs.existsSync(path.join(pagesDir, file)), `pages/${file} 存在`);
+  }
+  // downloads / system_status 不在 render_pages 离线渲染集合里，直接扫模板源码
+  for (const page of ['downloads', 'system_status']) {
+    const tpl = fs.readFileSync(path.join(__dirname, '../../app/integrated_app/templates', page + '.html'), 'utf-8');
+    const file = pageScripts[page === 'system_status' ? 'system-status' : page];
+    assert(tpl.includes('/static/js/pages/' + file + '?v='), `${page}.html 引用外置脚本 pages/${file}`);
+    assert(fs.existsSync(path.join(pagesDir, file)), `pages/${file} 存在`);
+  }
 }
 
 console.log(`\nRESULT: pass=${pass} fail=${fail}`);

@@ -44,22 +44,15 @@ test.describe('History Records', () => {
 
   test.describe('Load history', () => {
     test('history page renders the table with mock data', async ({ page }) => {
-      // The table should be visible
-      await expect(historyPage.table).toBeVisible();
-
-      // The history body should contain rows from the mock data.
-      // 行渲染来自异步 mock fetch；一次性 count 快照在全量并发下可能读到 0
-      // （firefox 实测 631ms 即断言失败），改用自动重试的 locator 断言。
-      const rows = historyPage.historyBody.locator('tr:not(.sv-skeleton-row):not(.empty-row)');
-      await expect(rows.first()).toBeVisible();
+      // 桌面是表格，≤768px 由 CSS 强制卡片视图；两者都算「列表已渲染」
+      await expect(historyPage.visibleRecords.first()).toBeVisible();
     });
 
     test('history rows contain expected columns', async ({ page }) => {
-      const rows = historyPage.historyBody.locator('tr:not(.sv-skeleton-row):not(.empty-row)');
-      await expect(rows.first()).toBeVisible();
+      await expect(historyPage.visibleRecords.first()).toBeVisible();
 
       // Each row should contain text content (filename, status, etc.)
-      const firstRowText = await rows.first().textContent();
+      const firstRowText = await historyPage.visibleRecords.first().textContent();
       expect(firstRowText).toBeTruthy();
       expect(firstRowText!.length).toBeGreaterThan(0);
     });
@@ -251,10 +244,9 @@ test.describe('History Records', () => {
       const rowCount = await historyPage.getRowCount();
       expect(rowCount).toBeGreaterThanOrEqual(1);
 
-      // The visible rows should contain "sample"
+      // The visible rows should contain "sample"（桌面表格行 / 移动端卡片统一走 visibleRecords）
       if (rowCount > 0) {
-        const rows = await historyPage.getHistoryRows();
-        const firstRowText = await rows[0].textContent();
+        const firstRowText = await historyPage.visibleRecords.first().textContent();
         expect(firstRowText!.toLowerCase()).toContain('sample');
       }
     });
@@ -504,8 +496,8 @@ test.describe('History Records', () => {
         return;
       }
 
-      // Click the delete button on the first record
-      const deleteBtn = historyPage.historyBody.locator('button[onclick*="deleteHistoryRecord"]').first();
+      // Click the delete button on the first visible record（桌面行按钮 / 移动卡片按钮）
+      const deleteBtn = page.locator('button[onclick*="deleteHistoryRecord"]:visible').first();
       if (await deleteBtn.isVisible().catch(() => false)) {
         await deleteBtn.click();
 
@@ -523,8 +515,8 @@ test.describe('History Records', () => {
         return;
       }
 
-      // Click delete on the first record
-      const deleteBtn = historyPage.historyBody.locator('button[onclick*="deleteHistoryRecord"]').first();
+      // Click delete on the first visible record
+      const deleteBtn = page.locator('button[onclick*="deleteHistoryRecord"]:visible').first();
       if (await deleteBtn.isVisible().catch(() => false)) {
         await deleteBtn.click();
 
@@ -568,6 +560,236 @@ test.describe('History Records', () => {
       // Verify success toast appears (message is in Chinese: "历史记录已清空")
       const toast = await historyPage.waitForToast(undefined, 'success', 10000);
       await expect(toast).toBeVisible();
+    });
+  });
+
+  // ============================================================
+  // Sorting + batch delete (D5)
+  // ============================================================
+  test.describe('Sorting and batch delete', () => {
+    test('changing sort reloads with order_by/order_dir', async ({ page }) => {
+      const urls: string[] = [];
+      page.on('request', (req) => {
+        const url = req.url();
+        if (req.method() === 'GET' && url.includes('/api/system/history?') && !url.includes('/statistics')) {
+          urls.push(url);
+        }
+      });
+
+      await historyPage.sortOrder.selectOption('processing_time:desc');
+      await expect.poll(() => urls.some((u) => u.includes('order_by=processing_time')), { timeout: 10000 }).toBe(true);
+      const sorted = urls.find((u) => u.includes('order_by=processing_time'))!;
+      expect(sorted).toContain('order_dir=desc');
+    });
+
+    test('selecting rows reveals bulk delete and sends every record id', async ({ page }) => {
+      test.skip((page.viewportSize()?.width ?? 1280) <= 768, '批量勾选列只在桌面表格视图出现');
+      const rows = historyPage.historyBody.locator('tr[data-record-id]');
+      await expect(rows.first()).toBeVisible();
+      const rowCount = await rows.count();
+
+      // 勾选前按钮隐藏（sv-hidden）
+      await expect(historyPage.btnDeleteSelected).toBeHidden();
+
+      const firstTwo = Math.min(rowCount, 2);
+      for (let i = 0; i < firstTwo; i++) {
+        await historyPage.historyBody.locator('.row-select').nth(i).check();
+      }
+      await expect(historyPage.btnDeleteSelected).toBeVisible();
+      await expect(page.locator('#selectedCount')).toHaveText(String(firstTwo));
+
+      const deleteUrls: string[] = [];
+      await page.route('**/api/system/history?**', async (route) => {
+        if (route.request().method() === 'DELETE') {
+          deleteUrls.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ deleted_count: firstTwo, removed_files: 0, mode: 'recycled' }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await historyPage.btnDeleteSelected.click();
+      const dialogs = page.locator('.sv-modal-overlay.show');
+      await expect(dialogs.last()).toBeVisible();
+      await dialogs.last().locator('[data-dialog-ok]').click();
+
+      await expect.poll(() => deleteUrls.length, { timeout: 10000 }).toBeGreaterThan(0);
+      expect(deleteUrls[0]).toContain('record_ids=');
+      // 勾选了几条就必须带几个 record_ids
+      expect((deleteUrls[0].match(/record_ids=/g) || []).length).toBe(firstTwo);
+    });
+
+    test('select-all toggles every row on the page', async ({ page }) => {
+      test.skip((page.viewportSize()?.width ?? 1280) <= 768, '批量勾选列只在桌面表格视图出现');
+      await expect(historyPage.historyBody.locator('tr[data-record-id]').first()).toBeVisible();
+      await historyPage.chkSelectAll.check();
+      const checked = await historyPage.historyBody.locator('.row-select:checked').count();
+      const total = await historyPage.historyBody.locator('.row-select').count();
+      expect(checked).toBe(total);
+      expect(total).toBeGreaterThan(0);
+    });
+  });
+
+  // ============================================================
+  // Auto refresh via global SSE progress (D5)
+  // ============================================================
+  test.describe('Auto refresh (D5)', () => {
+    test('global progress events refresh active list with throttle and stay idle in recycle scope', async ({ page }) => {
+      const historyGetUrls: string[] = [];
+      page.on('request', (req) => {
+        if (req.method() === 'GET' && req.url().includes('/api/system/history?') && !req.url().includes('/statistics')) {
+          historyGetUrls.push(req.url());
+        }
+      });
+      await expect(historyPage.visibleRecords.first()).toBeVisible();
+      const base = historyGetUrls.length;
+
+      // 活跃进度：节流窗口后自动刷新 1 次
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent('sv:task-progress', { detail: { is_active: true, overall_progress: 20 } }));
+      });
+      await expect.poll(() => historyGetUrls.length, { timeout: 6000 }).toBeGreaterThan(base);
+
+      // 同一活跃周期内连续事件落在节流窗口里，不应叠加请求
+      const afterFirst = historyGetUrls.length;
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent('sv:task-progress', { detail: { is_active: true, overall_progress: 40 } }));
+        document.dispatchEvent(new CustomEvent('sv:task-progress', { detail: { is_active: true, overall_progress: 50 } }));
+      });
+      await page.waitForTimeout(500);
+      expect(historyGetUrls.length, '节流窗口内进度事件不应叠加请求').toBe(afterFirst);
+
+      // 活跃 → 结束：立即补刷一次拿到终态
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent('sv:task-progress', { detail: { is_active: false, overall_progress: 100 } }));
+      });
+      await expect.poll(() => historyGetUrls.length, { timeout: 3000 }).toBeGreaterThan(afterFirst);
+
+      // 回收站视图：不自动刷新
+      await page.route('**/api/system/history/recycle**', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ records: [], total: 0, page: 1, page_size: 20, total_pages: 1 }),
+        });
+      });
+      await historyPage.btnScopeRecycle.click();
+      await page.waitForTimeout(300);
+      const beforeRecycle = historyGetUrls.length;
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent('sv:task-progress', { detail: { is_active: true, overall_progress: 60 } }));
+      });
+      await page.waitForTimeout(3300);
+      expect(historyGetUrls.length, '回收站视图不应触发历史列表自动刷新').toBe(beforeRecycle);
+    });
+  });
+
+  // ============================================================
+  // Recycle bin (B8)
+  // ============================================================
+
+  test.describe('Recycle bin', () => {
+    const recycledRecord: HistoryItem = {
+      id: 42,
+      task_type: 'video',
+      input_file: 'C:\\Videos\\deleted.mp4',
+      output_file: 'outputs\\deleted',
+      model_size: '7b',
+      status: 'completed',
+      parameters: '{}',
+      created_at: '2026-12-01T10:00:00',
+      processing_time: 12.5,
+    };
+
+    async function mockRecycleList(page: import('@playwright/test').Page): Promise<void> {
+      await page.route('**/api/system/history/recycle**', async (route) => {
+        const url = route.request().url();
+        if (route.request().method() === 'GET' && !url.includes('/recycle/')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              records: [{ ...recycledRecord, deleted_at: '2026-12-20T09:00:00' }],
+              total: 1,
+              page: 1,
+              page_size: 20,
+              total_pages: 1,
+            }),
+          });
+          return;
+        }
+        if (url.includes('/recycle/restore')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ restored: 1 }),
+          });
+          return;
+        }
+        if (url.includes('/recycle/purge')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ purged: 3 }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+    }
+
+    test('switching to the trash lists deleted records with a restore action', async ({ page }) => {
+      await mockRecycleList(page);
+      await historyPage.btnScopeRecycle.click();
+
+      const rows = historyPage.visibleRecords;
+      await expect(rows.first()).toBeVisible();
+      await expect(rows.first()).toContainText('deleted.mp4');
+      await expect(rows.first()).toHaveAttribute('data-record-id', '42');
+      await expect(page.locator('.btn-recycle-restore:visible').first()).toBeVisible();
+
+      // 统计卡/搜索/筛选在回收站视图下隐藏（它们只对历史列表有意义）
+      await expect(page.locator('#historyStats')).toBeHidden();
+      await expect(historyPage.searchInput).toBeHidden();
+    });
+
+    test('restore calls the recycle restore endpoint', async ({ page }) => {
+      await mockRecycleList(page);
+      const restoreRequests: string[] = [];
+      page.on('request', (req) => {
+        if (req.url().includes('/api/system/history/recycle/restore')) restoreRequests.push(req.url());
+      });
+
+      await historyPage.btnScopeRecycle.click();
+      await page.locator('.btn-recycle-restore:visible').first().click();
+
+      await expect.poll(() => restoreRequests.length, { timeout: 10000 }).toBeGreaterThan(0);
+      expect(restoreRequests[0]).toContain('record_ids=42');
+    });
+
+    test('permanent delete asks for confirmation and calls hard delete', async ({ page }) => {
+      await mockRecycleList(page);
+      const hardDeletes: string[] = [];
+      page.on('request', (req) => {
+        if (req.method() === 'DELETE' && req.url().includes('/api/system/history/42')) {
+          hardDeletes.push(req.url());
+        }
+      });
+
+      await historyPage.btnScopeRecycle.click();
+      await page.locator('.btn-recycle-purge:visible').first().click();
+
+      // 统一确认弹窗（D3）出现在最后一层 overlay
+      const dialogs = page.locator('.sv-modal-overlay.show');
+      await expect(dialogs.last()).toBeVisible();
+      await dialogs.last().locator('[data-dialog-ok]').click();
+
+      await expect.poll(() => hardDeletes.length, { timeout: 10000 }).toBeGreaterThan(0);
+      expect(hardDeletes[0]).toContain('hard=true');
     });
   });
 

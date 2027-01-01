@@ -172,6 +172,14 @@ export class BasePage {
     // Translate English name to Chinese text that appears in the rendered UI
     const displayText = BasePage.NAV_TEXT_MAP[name] || name;
     const link = this.navLinks.filter({ hasText: displayText });
+    // ≤768px 导航折叠进汉堡菜单：未展开时 .sv-nav-link 是 display:none，先点开再点链接
+    const toggle = this.page.locator('#btnToggleNav');
+    if (await toggle.isVisible().catch(() => false)) {
+      const alreadyOpen = await this.mainNav.evaluate((el) => el.classList.contains('show')).catch(() => false);
+      if (!alreadyOpen) {
+        await toggle.click();
+      }
+    }
     await link.click();
     await this.waitForPageLoad();
   }

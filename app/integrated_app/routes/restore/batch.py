@@ -15,13 +15,13 @@ API 端点：
 """
 
 import asyncio
+import contextlib
 import logging
 import os
-import re
 import uuid
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
 
 from app.integrated_app.config_models import (
     ImageRestoreParams,
@@ -40,11 +40,13 @@ from app.integrated_app.history_db import HistoryDB
 from app.integrated_app.model_manager import ModelManager
 from app.integrated_app.model_registry import model_registry
 from app.integrated_app.routes.restore import common
+from app.integrated_app.security.path_guard import build_default_path_guard
 from app.integrated_app.services.restore_service import (
     model_size_from_dit_model,
     process_batch_background,
     vram_preflight_gate,
 )
+from app.integrated_app.services.task_state import task_state_store
 from app.integrated_app.spec import precision_from_dit_model
 from app.integrated_app.task_queue import TaskQueue
 from app.integrated_app.utils.response import respond_success
@@ -52,21 +54,15 @@ from app.integrated_app.utils.response import respond_success
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/restore", tags=["修复"])
 
-# P1-4：客户端幂等键合法格式（与 upload.py 一致）
-_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# P1-4：客户端幂等键校验已统一到 common.resolve_idempotency_key（P3-d 去重）
 
 
 def _resolve_idempotency_key(request: Request, form_key: str | None) -> str | None:
-    """解析并校验批量任务幂等键（P1-4）。格式非法抛 400。"""
-    raw = (request.headers.get("Idempotency-Key") or form_key or "").strip()
-    if not raw:
-        return None
-    if not _IDEMPOTENCY_KEY_RE.match(raw):
-        raise HTTPException(
-            status_code=400,
-            detail="幂等键格式非法：仅允许字母/数字/下划线/点/连字符，长度 1-64",
-        )
-    return raw
+    """解析并校验批量任务幂等键（P3-d：实现统一在 common.resolve_idempotency_key）。
+
+    保留本函数名作为模块级别名，兼容既有调用方与测试。
+    """
+    return common.resolve_idempotency_key(request, form_key)
 
 
 @router.post("/batch")
@@ -171,7 +167,7 @@ async def batch_restore_from_folder(
         )
 
     # 自动加载模型：未加载（或尺寸不符）时先加载再修复
-    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
+    # （P2-19：移到磁盘预检/目录与媒体校验之后，非法请求不再触发耗时模型加载）
 
     # 磁盘空间预检（成本治理 P0-1）：空间不足直接 507（DiskSpaceError → 全局处理器），
     # 避免任务入队后静默失败
@@ -180,17 +176,24 @@ async def batch_restore_from_folder(
         float((config.get("retention", {}) or {}).get("disk_min_free_gb", 5.0) or 0),
     )
 
-    folder = Path(folder_path.strip())
+    # P0：folder_path 必须先过 PathGuard 白名单（与 scan-folder / file_path 同源），
+    # 并复用限深限数遍历，禁止对任意目录做 os.walk 全量枚举
+    folder = common.assert_allowed_local_path(
+        folder_path.strip(), config, message="不允许访问该文件夹（不在允许的目录范围内）"
+    )
     if not await asyncio.to_thread(folder.exists) or not await asyncio.to_thread(folder.is_dir):
         raise HTTPException(status_code=400, detail=f"文件夹不存在：{folder_path}")
 
+    raw_files, _truncated = await asyncio.to_thread(
+        common.collect_media_files_in_folder,
+        folder,
+        common.IMAGE_EXTENSIONS | common.VIDEO_EXTENSIONS,
+    )
     media_files = []
-    for root, _dirs, files in await asyncio.to_thread(lambda: list(os.walk(folder))):
-        for fname in sorted(files):
-            ext = os.path.splitext(fname)[1].lower()
-            detected = common.detect_media_type(ext)
-            if detected:
-                media_files.append((os.path.join(root, fname), detected))
+    for path, ext in raw_files:
+        detected = common.detect_media_type(ext)
+        if detected:
+            media_files.append((path, detected))
 
     if task_type != "auto":
         media_files = [(p, t) for p, t in media_files if t == task_type]
@@ -200,6 +203,9 @@ async def batch_restore_from_folder(
 
     # P1-2：批量入口对齐上传分支的输入防线（大小 + 魔数），堵旁路校验缺口
     common.validate_local_media_files(media_files, config)
+
+    # P2-19：输入/目录/磁盘校验全部通过后再触发模型自动加载
+    await common.ensure_model_loaded(model_manager, raw_params.dit_model)
 
     actual_type = task_type if task_type != "auto" else media_files[0][1]
 
@@ -229,23 +235,49 @@ async def batch_restore_from_folder(
         params = ImageRestoreParams(**image_fields)
         task_config = params.model_dump()
     else:
+        # P1-4：视频批量与单任务链路（upload.py）透传同一组字段，此前漏掉
+        # blocks_to_swap / batch_size / force_reload_dit 导致表单值被静默丢弃
         params = VideoRestoreParams(
             seed=raw_params.seed,
             resolution=raw_params.resolution,
             max_resolution=raw_params.max_resolution,
             cache_model=raw_params.dit_cache_model,
+            blocks_to_swap=raw_params.blocks_to_swap,
+            batch_size=raw_params.batch_size,
+            force_reload_dit=raw_params.force_reload_dit,
         )
-        task_config = {
-            "resolution": params.resolution,
-            "max_resolution": params.max_resolution,
-            "cache_model": params.cache_model,
-            "seed": params.seed,
-        }
+        task_config = params.model_dump()
+        # 与单任务链路对齐：VAE tile 以引擎当前配置为基线（OOM 降级阶梯的
+        # TILE_DECREASE 依赖这些键存在于任务配置中才会生效）
+        vae_cfg = (config.get("model", {}) or {}).get("vae", {}) or {}
+        task_config.update(
+            {
+                "encode_tile_size": int(vae_cfg.get("encode_tile_size", 1024) or 1024),
+                "encode_tile_overlap": int(vae_cfg.get("encode_tile_overlap", 128) or 0),
+                "decode_tile_size": int(vae_cfg.get("decode_tile_size", 1024) or 1024),
+                "decode_tile_overlap": int(vae_cfg.get("decode_tile_overlap", 128) or 0),
+            }
+        )
 
     batch_id = client_key or uuid.uuid4().hex[: config.get("runtime", {}).get("task", {}).get("id_length", 16)]
 
     batch_results = [common.create_batch_item(path) for path, _ in media_files]
-    await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    try:
+        await common.create_task_state(batch_id, 0, history_db, task_type="batch")
+    except Exception as create_err:  # noqa: BLE001 — P2-13：并发同键竞态回退为幂等命中
+        existing_task = await history_db.get_task(batch_id) if client_key is not None else None
+        if existing_task is None:
+            raise
+        logger.info(f"幂等并发命中：batch_id={client_key} 已由并发请求创建，返回既有任务（{create_err}）")
+        return respond_success(
+            {
+                "batch_id": client_key,
+                "record_id": existing_task.record_id,
+                "status": existing_task.status,
+                "duplicate": True,
+                "message": "幂等命中：同键批量任务已存在，未重复创建",
+            }
+        )
     common.get_task_cache().update(
         batch_id,
         **{
@@ -355,10 +387,149 @@ async def get_batch_progress(batch_id: str, history_db: HistoryDB = Depends(get_
             "failed": cached.get("failed", 0),
             "current_index": cached.get("current_index", -1),
             "current_file": cached.get("current_file", ""),
+            # 当前文件内进度（0-100）。后端在 progress_callback 里已按帧写入
+            # task_state_store，此前未暴露；前端批量进度卡用它显示「文件名 · 42%」。
+            "current_progress": cached.get("current_progress", 0),
             "results": cached.get("results", []),
             "media_type": cached.get("media_type", "image"),
         }
     )
+
+
+def _asset_media_type(path: str, fallback: str) -> str:
+    """按扩展名推断素材 MIME；无法识别时退回任务类型对应的默认值。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in {".mp4", ".webm", ".mov", ".mkv", ".avi", ".flv", ".wmv"}:
+        return "video/mp4"
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".bmp": "image/bmp",
+        ".webp": "image/webp",
+    }.get(ext, "image/png" if fallback == "image" else "video/mp4")
+
+
+@router.get("/batch/{batch_id}/progress/stream")
+async def stream_batch_progress(
+    batch_id: str,
+    history_db: HistoryDB = Depends(get_history_db),
+    config: dict = Depends(get_config),
+):
+    """D9：批量进度 SSE 事件流（取代高频轮询）。
+
+    API 端点：GET /api/restore/batch/{batch_id}/progress/stream
+
+    订阅 task_event_bus 的 batch_id 分片，每次批量进度/文件完成/终态时推送
+    ``data: {<get_batch_progress 同形 payload>}\\n\\n``；兜底 1s 轮询防事件丢失。
+    终态（completed/failed/cancelled）或超过 300s 自动结束流；心跳每 30s 保活。
+    """
+    task = await common.get_task_state(batch_id, history_db)
+    if not task:
+        raise HTTPException(status_code=404, detail="批量任务不存在")
+
+    from app.integrated_app.services.task_events import task_event_bus
+
+    queue = await task_event_bus.subscribe(batch_id)
+
+    def _snapshot() -> dict:
+        t = common.get_task_cache().get(batch_id, {}) or {}
+        st = task_state_store.get_cached(batch_id) or {}
+        return {
+            "batch_id": batch_id,
+            "status": st.get("status", "unknown"),
+            "progress": st.get("progress", 0),
+            "total": t.get("total", 0),
+            "completed": t.get("completed", 0),
+            "failed": t.get("failed", 0),
+            "current_index": t.get("current_index", -1),
+            "current_file": t.get("current_file", ""),
+            "current_progress": t.get("current_progress", 0),
+            "results": t.get("results", []),
+            "media_type": t.get("media_type", "image"),
+        }
+
+    async def event_generator():
+        import json as _json
+        import time as _time
+
+        start = _time.monotonic()
+        last_heartbeat = start
+        last_payload = None
+        try:
+            while True:
+                now = _time.monotonic()
+                if now - start > 300:
+                    break
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(queue.get(), timeout=1.0)
+                payload = _json.dumps(_snapshot(), ensure_ascii=False)
+                if payload != last_payload:
+                    last_payload = payload
+                    yield f"data: {payload}\n\n"
+                snap_status = _snapshot()["status"]
+                if snap_status in ("completed", "failed", "cancelled"):
+                    break
+                if now - last_heartbeat >= 30:
+                    yield ": heartbeat\n\n"
+                    last_heartbeat = now
+        finally:
+            await task_event_bus.unsubscribe(batch_id, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/batch/{batch_id}/asset/{index}")
+async def get_batch_asset(
+    batch_id: str,
+    index: int,
+    kind: str = Query("output", pattern="^(input|output)$", description="input=原始素材 / output=修复产物"),
+    history_db: HistoryDB = Depends(get_history_db),
+    config: dict = Depends(get_config),
+):
+    """读取批量任务第 index 个文件的输入/输出素材（D6 结果预览与前后对比）。
+
+    API 端点：GET /api/restore/batch/{batch_id}/asset/{index}?kind=input|output
+
+    路径参数：
+    - batch_id: 批量任务 ID
+    - index: 结果项下标（对应 progress 响应 results 的顺序）
+
+    查询参数：
+    - kind: input=原始素材（用户扫描目录里的文件）/ output=修复产物（outputs/ 下）
+
+    返回：媒体文件流（Content-Type 由扩展名推断）。
+
+    错误响应：
+    - 404: 任务/结果项/素材文件不存在
+    - 403: 路径不在允许目录内（PathGuard）
+
+    说明：素材只读，且必须过与历史下载相同的 PathGuard 校验；不写入任何状态，
+    因此对进行中的任务也可安全调用。
+    """
+    task = await common.get_task_state(batch_id, history_db)
+    if not task:
+        raise HTTPException(status_code=404, detail="批量任务不存在")
+
+    cached = common.get_task_cache().get(batch_id) or {}
+    results = cached.get("results") or []
+    if index < 0 or index >= len(results):
+        raise HTTPException(status_code=404, detail="结果项不存在")
+
+    item = results[index]
+    path = item.get("path") if kind == "input" else item.get("output_path")
+    if not path or not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="素材文件不存在")
+
+    allowed_dirs = config.get("runtime", {}).get("security", {}).get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    if not build_default_path_guard(os.getcwd(), allowed_dirs).is_safe_path(path):
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+
+    return FileResponse(path=path, media_type=_asset_media_type(path, cached.get("media_type", "image")))
 
 
 @router.post("/batch/{batch_id}/cancel")

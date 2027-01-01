@@ -21,9 +21,9 @@ python-multipart==0.0.32
 # Deep Learning
 
 # Model & Inference
-transformers==5.19.0
+transformers==5.25.1
 safetensors==0.8.0
-huggingface_hub==1.33.0
+huggingface_hub==2.8.0
 einops==0.8.2
 omegaconf==2.4.0
 diffusers==0.41.0

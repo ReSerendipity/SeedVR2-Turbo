@@ -1,6 +1,6 @@
 {
-  "version": "2.0.3",
-  "release_date": "2026-11-29",
+  "version": "2.0.4",
+  "release_date": "2026-12-17",
   "minimum_shell_version": "1.0.0",
-  "changelog": "2.0.3：修复 Issue #211，并新增可配置内存守卫（默认 warn，不再因内存阈值直接截断任务）。"
+  "changelog": "2.0.4：修复 Issue #227 Windows 桌面拖放图片失败，并修复启动失败页重试与启动状态同步。"
 }

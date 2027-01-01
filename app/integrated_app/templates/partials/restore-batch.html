@@ -1,0 +1,16 @@
+{# partials/restore-batch.html — 工作台批量路径工具条（#batchToolbar）（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+        <!-- 批量路径工具条（批量模式显示） -->
+        <div class="sv2-batch-toolbar sv-hidden" id="batchToolbar">
+            <input type="text" class="sv-batch-input" id="folderPath" name="folder_path"
+                   placeholder="{{ t('restore.folder_path_placeholder') }}" aria-label="{{ t('restore.folder_path') }}">
+            <button type="button" class="sv-btn sv-btn-outline sv-btn-sm" id="btnBrowseFolder"
+                    data-tooltip="{{ t('restore.browse') }}" aria-label="{{ t('restore.browse') }}">
+                <i class="bi bi-folder2-open"></i>
+            </button>
+            <button type="button" class="sv-btn sv-btn-secondary sv-btn-sm" id="btnScanFolder">
+                <i class="bi bi-search"></i> {{ t('restore.scan') }}
+            </button>
+            <button type="button" class="sv-btn sv-btn-primary sv-btn-sm" id="btnStartBatch">
+                <i class="bi bi-collection"></i> {{ t('restore.batch_from_folder') }}
+            </button>
+        </div>
