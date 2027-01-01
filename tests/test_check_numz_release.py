@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 
@@ -300,4 +302,8 @@ def test_all_middlebox_failures_hint_the_working_endpoint(monkeypatch, capsys):
     assert mon.main([]) == mon.EXIT_NETWORK
     err = capsys.readouterr().err
     assert "[结论] **无法判定**" in err and "无缺口" not in err, "不得把没测到写成测过了"
-    assert "中间盒" in err and "hf-mirror.com" in err, "重试无用的坏法必须给出可执行出口"
+    # 用 URL 解析精确比对主机名，而不是把域名当作普通子串判断（py/incomplete-url-substring-sanitization）
+    hint_urls = re.findall(r"https?://[^\s`）)]+", err)
+    assert "中间盒" in err and any(
+        urlparse(u).hostname == "hf-mirror.com" for u in hint_urls
+    ), "重试无用的坏法必须给出可执行出口"
