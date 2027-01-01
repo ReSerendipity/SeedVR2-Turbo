@@ -358,8 +358,10 @@ class _VideoPipelineMixin(_DiTResidencyMixin):
             # cache_model: 是否缓存 DiT/VAE 模型跨任务复用 (12GB 默认关闭)
             cache_model = bool(inf.get("cache_model", False))
 
-            # 获取视频信息
-            video_info = self._ffmpeg.get_video_info(video_path)
+            # 获取视频信息（根目录白名单校验：仅规范化后落在 allowed_base_dirs / outputs / uploads 内的文件才交给 ffprobe）
+            from app.integrated_app.video_processor import allowed_media_roots
+
+            video_info = self._ffmpeg.get_video_info(video_path, allowed_roots=allowed_media_roots(self.config))
             if not video_info:
                 return RestoreResult(success=False, error="无法获取视频信息")
             if video_info.width <= 0 or video_info.height <= 0 or video_info.frame_count <= 0:
