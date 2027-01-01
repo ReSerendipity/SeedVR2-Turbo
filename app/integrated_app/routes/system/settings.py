@@ -322,13 +322,17 @@ def _validate_settings_update(settings: SettingsUpdateRequest, config: dict) -> 
         if len(settings.allowed_base_dirs) > _MAX_ALLOWED_BASE_DIRS:
             raise HTTPException(status_code=400, detail=f"allowed_base_dirs 最多 {_MAX_ALLOWED_BASE_DIRS} 项")
         for raw_dir in settings.allowed_base_dirs:
-            if not isinstance(raw_dir, str) or not raw_dir.strip() or "\x00" in raw_dir:
+            if not isinstance(raw_dir, str) or not raw_dir.strip() or any(ord(c) < 32 for c in raw_dir):
                 raise HTTPException(status_code=400, detail="allowed_base_dirs 含非法条目")
+            # 路径规范化 + 根目录判定只做纯词法处理（normpath 不触碰文件系统），
+            # 拒绝 "/"、"C:\\"、"\\\\server\\share"、"C:\\foo\\.." 等解析后落到根/盘符根的条目，
+            # 防止白名单退化为全盘放行（py/path-injection）。
             try:
-                resolved = Path(raw_dir).resolve()
+                normalized = os.path.normpath(raw_dir.strip())
+                candidate = Path(normalized)
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"allowed_base_dirs 条目无法解析: {raw_dir}") from exc
-            if resolved.parent == resolved:
+            if candidate.parent == candidate or normalized == candidate.anchor:
                 raise HTTPException(
                     status_code=400,
                     detail=f"allowed_base_dirs 不允许包含根目录（会使白名单失效）: {raw_dir}",
