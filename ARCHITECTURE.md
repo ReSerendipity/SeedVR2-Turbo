@@ -1,7 +1,7 @@
 # 架构 — SeedVR2-Turbo
 
 > 治理定位：`delivery=release`、`lifecycle=active`（`governance/desired-state.json`）。
-> 本文按 2026-11-29 的实际目录结构生成；数据流与边界须由维护者在实现变更时同步复核。
+> 本文按 2027-01-01 的实际目录结构生成；数据流与边界须由维护者在实现变更时同步复核。
 
 ## 1. 定位
 
@@ -10,36 +10,42 @@
 ## 2. 组件与依赖方向
 
 ```text
-应用层：app/ (173)、desktop/ (99)、website/ (19)
+应用层：app/ (275)、desktop/ (113)、website/ (19)
 服务层：portable_launcher/ (4)、launcher/ (2)
-工具层：scripts/ (74)
+工具层：scripts/ (87)
 资产层：model_lib/ (50)、model/ (1)
-测试层：tests/ (201)、perf/ (9)
-支撑层：docs/ (59)、.github/ (34)
-其他层：common/ (27)、.githooks/ (10)、demo/ (10)、deploy/ (7)、data/ (6)、training/ (5)、experiments/ (2)、configs_3b/ (1)、configs_7b/ (1)、logs/ (1)
-根级层：根级文件 (29)
+测试层：tests/ (233)、perf/ (9)
+支撑层：docs/ (69)、.github/ (35)
+其他层：common/ (27)、.githooks/ (10)、demo/ (10)、data/ (8)、deploy/ (7)、LICENSES/ (6)、training/ (5)、configs/ (3)、reports/ (3)、_archive/ (2)、experiments/ (2)、local/ (2)、configs_3b/ (1)、configs_7b/ (1)、logs/ (1)
+根级层：根级文件 (30)
 ```
 
 | 组件 | 目录 | 文件数 | 代表文件 |
 |---|---|---|---|
-| `tests` | `tests/` | 201 | `tests/__init__.py`, `tests/capture-screenshots.js`, `tests/check-responsive.js` |
-| `app` | `app/` | 173 | `app/__init__.py`, `app/clean_launch.py`, `app/integrated_app/__init__.py` |
-| `desktop` | `desktop/` | 99 | `desktop/README.md`, `desktop/package-lock.json`, `desktop/package.json` |
-| `scripts` | `scripts/` | 74 | `scripts/_ui_verify_server.py`, `scripts/agent_cli.py`, `scripts/audit_api_consistency.py` |
-| `docs` | `docs/` | 59 | `docs/AI应用分发安全加固指南.md`, `docs/CODING_STANDARDS.md`, `docs/COMPLIANCE_CHECKLIST.md` |
+| `tests` | `tests/` | 233 | `tests/__init__.py`, `tests/capture-screenshots.js`, `tests/check-responsive.js` |
+| `app` | `app/` | 275 | `app/__init__.py`, `app/clean_launch.py`, `app/integrated_app/__init__.py` |
+| `desktop` | `desktop/` | 113 | `desktop/README.md`, `desktop/package-lock.json`, `desktop/package.json` |
+| `scripts` | `scripts/` | 87 | `scripts/_ui_verify_server.py`, `scripts/agent_cli.py`, `scripts/audit_api_consistency.py` |
+| `docs` | `docs/` | 69 | `docs/AI应用分发安全加固指南.md`, `docs/CODING_STANDARDS.md`, `docs/COMPLIANCE_CHECKLIST.md` |
 | `model_lib` | `model_lib/` | 50 | `model_lib/SOURCE.md`, `model_lib/__init__.py`, `model_lib/common/__init__.py` |
+| `.github` | `.github/` | 35 | `.github/workflows/ci.yml`, `.github/SECURITY.md`, `.github/dependabot.yml` |
+| 根级文件 | `/` | 30 | `.dockerignore`, `.editorconfig`, `.env.example` |
 | `common` | `common/` | 27 | `common/__init__.py`, `common/cache.py`, `common/config.py` |
-| 根级文件 | `/` | 29 | `.dockerignore`, `.editorconfig`, `.env.example` |
 | `website` | `website/` | 19 | `website/docs/.vitepress/config.mts`, `website/docs/guide/api.md`, `website/docs/guide/architecture.md` |
 | `.githooks` | `.githooks/` | 10 | `.githooks/README.md`, `.githooks/commit-msg`, `.githooks/install.sh` |
 | `demo` | `demo/` | 10 | `demo/README.md`, `demo/assets/inputs/input-1.jpg`, `demo/assets/inputs/input-2.jpg` |
 | `perf` | `perf/` | 9 | `perf/__init__.py`, `perf/benchmark/__init__.py`, `perf/benchmark/bench_restore_api.py` |
+| `data` | `data/` | 8 | `data/test/image/transforms/area_resize.py`, `data/test/image/transforms/divisible_crop.py`, `data/test/image/transforms/na_resize.py` |
 | `deploy` | `deploy/` | 7 | `deploy/kubernetes/deployment.yaml`, `deploy/kubernetes/pdb.yaml`, `deploy/kubernetes/pvc-data.yaml` |
-| `data` | `data/` | 6 | `data/test/image/transforms/area_resize.py`, `data/test/image/transforms/divisible_crop.py`, `data/test/image/transforms/na_resize.py` |
+| `LICENSES` | `LICENSES/` | 6 | `LICENSES/EULA.md`, `LICENSES/MODEL_LICENSES.md`, `LICENSES/THIRD_PARTY_NOTICES.md` |
 | `training` | `training/` | 5 | `training/__init__.py`, `training/dataset_manifest.py`, `training/distributed_trainer.py` |
 | `portable_launcher` | `portable_launcher/` | 4 | `portable_launcher/README.md`, `portable_launcher/launcher.ps1`, `portable_launcher/launcher.sh` |
+| `configs` | `configs/` | 3 | `configs/presets/balanced-12gb.yaml`, `configs/presets/low-vram-8gb.yaml`, `configs/presets/quality-24gb.yaml` |
+| `reports` | `reports/` | 3 | `reports/WO-B17-csp-phase2.md`, `reports/svr06-3b-fp8-1280.json`, `reports/svr06-3b-fp8-960.json` |
+| `_archive` | `_archive/` | 2 | `_archive/INDEX.md`, `_archive/执行记录/2026-11/DR演练记录-history-db-2026-11-06.md` |
 | `experiments` | `experiments/` | 2 | `experiments/_diag_ab.py`, `experiments/_diag_vae_bench.py` |
 | `launcher` | `launcher/` | 2 | `launcher/release-notes-portable.md`, `launcher/requirements-small.txt` |
+| `local` | `local/` | 2 | `local/agents/GOTCHAS.md`, `local/agents/REVISION_LOG.md` |
 | `configs_3b` | `configs_3b/` | 1 | `configs_3b/config.json` |
 | `configs_7b` | `configs_7b/` | 1 | `configs_7b/config.json` |
 | `logs` | `logs/` | 1 | `logs/.gitkeep` |

@@ -55,9 +55,9 @@
 
 - 容器镜像：推 `ghcr.io`，`packages: write`；镜像引用全小写；镜像内不含模型权重（`.dockerignore` 排除 `model/`），运行时挂载。
 - 镜像发布前须经 Trivy `CRITICAL,HIGH`（`ignore-unfixed`）**阻断**；豁免逐条登记在 `.trivyignore.yaml`（理由 + expiration）。
-  **本仓现状（2026-10-18）**：已转阻断——`docker-publish.yml` 的 `exit-code: 0 → 1`。2026-10-14 实测该镜像在门禁口径下零发现（无 CVE 行、无 Total 行），故当前无豁免条目；日后出现有修复版的 CRITICAL/HIGH 时门禁自动变红。
-- **不使用 GPG 分离签名**（2026-10-18 裁决，§10.1 / §10.3）。完整性由 `SHA256SUMS.txt`（防传输损坏）+ Ed25519 manifest 签名（防伪造）承担。
-- 发布后可复核记录落 `docs/execution/RELEASE_VERIFICATION.md`（§10.5；该目录当前不存在，首次发布复核时创建）。
+  **本仓现状（2027-01-01 复核）**：已转阻断——`docker-publish.yml` 的 `exit-code: 0 → 1`。当前登记 2 条存量豁免（`CVE-2026-115905` / `CVE-2026-115909`，均为 `tauri-plugin-updater` 传递依赖 `zip` 的存量不可修项，`expired_at: 2027-02-15`），明细与理由见仓根 `.trivyignore.yaml`；日后出现有修复版的 CRITICAL/HIGH 时门禁自动变红。
+- **不使用 GPG 分离签名**（2026-10-18 裁决，§10.1 / §10.3）。现状：单文件安装器随附 `SeedVR2-Setup-v<ver>.exe.sha256`（防传输损坏）；便携分卷包由 `SHA256SUMS.txt`（防传输损坏）+ Ed25519 manifest 签名（防伪造）承担。契约 §10.1 要求的 `SHA256SUMS.txt` 与本仓单文件安装器 `.exe.sha256` 的字面差异待治理侧裁决（已登记 `docs/execution/RELEASE_VERIFICATION.md`）。
+- 发布后可复核记录落 `docs/execution/RELEASE_VERIFICATION.md`（§10.5；已建，按版本追加复核记录）。
 
 ## 5. 回滚
 
