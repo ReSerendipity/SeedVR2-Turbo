@@ -47,7 +47,7 @@ CLIENT_FALLBACK = re.compile(
     )""",
     re.X,
 )
-_SCRIPT_BLOCK = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S)
+_SCRIPT_BLOCK = re.compile(r"<script\b([^>]*)>(.*?)</script\b[^>]*>", re.S | re.IGNORECASE)
 
 
 def _static_lookup_keys(source: str) -> set[str]:
@@ -169,7 +169,7 @@ _CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
 _JINJA_TAG = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.S)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
-_SCRIPT_OR_STYLE = re.compile(r"<script\b.*?</script>|<style\b.*?</style>", re.S)
+_SCRIPT_OR_STYLE = re.compile(r"<script\b.*?</script\b[^>]*>|<style\b.*?</style\b[^>]*>", re.S | re.IGNORECASE)
 _ANY_TAG = re.compile(r"<[^>]+>")
 
 

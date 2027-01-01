@@ -198,19 +198,27 @@ class HistoryRecordsMixin:
 
         where_clause = " AND ".join(conditions) if conditions else "1=1"
 
-        # 获取分页数据
-        valid_orders = {"created_at", "id", "task_type", "status", "processing_time"}
-        if order_by not in valid_orders:
-            order_by = "created_at"
-        if order_dir not in ("ASC", "DESC"):
-            order_dir = "DESC"
+        # 排序白名单（SQL 注入防护）：用户传入的 order_by / order_dir 只用于条件判断，
+        # 拼进 SQL 的一律是本函数内的字面量常量（非法值回落默认排序），
+        # 不把请求原值直接写入语句（py/sql-injection）。
+        if order_by == "id":
+            order_column_sql = "id"
+        elif order_by == "task_type":
+            order_column_sql = "task_type"
+        elif order_by == "status":
+            order_column_sql = "status"
+        elif order_by == "processing_time":
+            order_column_sql = "processing_time"
+        else:
+            order_column_sql = "created_at"
+        order_dir_sql = "ASC" if order_dir == "ASC" else "DESC"
 
         # 获取总数
         count_row = await self._fetch_one(f"SELECT COUNT(*) FROM history WHERE {where_clause}", params)
         total = count_row[0] if count_row else 0
 
         rows = await self._fetch_all(
-            f"SELECT * FROM history WHERE {where_clause} ORDER BY {order_by} {order_dir} LIMIT ? OFFSET ?",
+            f"SELECT * FROM history WHERE {where_clause} ORDER BY {order_column_sql} {order_dir_sql} LIMIT ? OFFSET ?",
             params + [limit, offset],
         )
         records = [self._row_to_record(row) for row in rows]
