@@ -1,7 +1,7 @@
 # 文档索引（docs/INDEX）
 
 > 最后核对：2026-11-10　｜　维护：文档整理工单 WO-DOC-B01
-> 本文件是 `docs/` 全量 tracked Markdown 的机器可读索引（46 篇：顶层 27 + `adr/` 7 + `project/` 6 + `plans/` 1 + `_archive/` 5）。
+> 本文件是 `docs/` 全量 tracked Markdown 的机器可读索引（49 篇：顶层 29 + `adr/` 8 + `project/` 6 + `plans/` 1 + `_archive/` 5）。
 > [`README.md`](README.md) 保留为人类阅读的入口速览（目录结构、分组导航、「想找内容」路由）；两者冲突时以本文件为准。
 > `_devarchive/`（8 篇，维护者本地、被 `.gitignore` 忽略）不在 tracked 范围内，只做目录级说明。
 > ⚠️ **另一套文档是官网**：`website/docs/`（VitePress，面向最终用户）。改开发文档进 `docs/`，改官网进 `website/`。
@@ -35,6 +35,7 @@
 | [`COMPLIANCE_CHECKLIST.md`](COMPLIANCE_CHECKLIST.md) | 对外服务合规检查清单 | 现行 | 2026-11-10 |
 | [`DATA_GOVERNANCE_ASSESSMENT.md`](DATA_GOVERNANCE_ASSESSMENT.md) | 数据管理与治理体系深度完整性评估报告 | 历史 | 2026-11-10 |
 | [`LICENSE_COMPLIANCE.md`](LICENSE_COMPLIANCE.md) | 许可证合规台账 | 现行 | 2026-11-10 |
+| [`MCP_SECURITY.md`](MCP_SECURITY.md) | MCP 工具能力与权限边界（SVR-08） | 现行 | 2026-12-29 |
 | [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) | 隐私政策 | 现行 | 2026-11-10 |
 | [`SECURITY_MATRIX.md`](SECURITY_MATRIX.md) | 安全矩阵（控制措施对照） | 现行 | 2026-11-10 |
 | [`SECURITY_REMEDIATION_TRACKER.md`](SECURITY_REMEDIATION_TRACKER.md) | 安全整改追踪表 | 现行 | 2026-11-10 |
@@ -81,6 +82,7 @@
 | [`adr/0004-incremental-updater-trust-root.md`](adr/0004-incremental-updater-trust-root.md) | ADR-0004：应用代码增量更新器与分层发布信任根（追溯记录；已由完整安装包方案取代） | Superseded | 2026-11-29 |
 | [`adr/0005-event-bus-vs-progress-listeners.md`](adr/0005-event-bus-vs-progress-listeners.md) | ADR-0005：事件总线不引入 EventBus（保留现有双层结构） | 现行 | 2026-11-10 |
 | [`adr/0006-gaussian-blend-not-adopted.md`](adr/0006-gaussian-blend-not-adopted.md) | ADR-0006：不引入 Gaussian 混合分块（tile 融合由上游 raised-cosine 负责） | 现行 | 2026-11-10 |
+| [`adr/0007-shell-min-width-aligns-with-drawer-breakpoint.md`](adr/0007-shell-min-width-aligns-with-drawer-breakpoint.md) | ADR-0007：桌面壳最小宽度与抽屉断点对齐（F11） | 现行 | 2026-12-29 |
 
 ## 五、docs/plans/（实施与部署）
 
@@ -110,7 +112,7 @@
 | [`app/`](../app/)、[`model_lib/`](../model_lib/) | 组件级说明 2 + 2 篇（含 `model_lib/SOURCE.md` 上游内核归属） | 现行 | 2026-11-10 |
 | [`launcher/`](../launcher/)、[`portable_launcher/`](../portable_launcher/) | 启动器说明 2 篇（`release-notes-portable.md` 被 `portable-release.yml` 读取，改动需同步 CI 期望） | 现行 | 2026-11-10 |
 | [`local/`](../local/) | 本地维护层 112 篇（含 `_incoming/` 审核材料与 `agents/` 台账），**未随仓库分发** | 历史 | 2026-11-10 |
-| [`_archive/`](../_archive/)、[`reports/`](../reports/)、[`demo/`](../demo/)、[`desktop/`](../desktop/)、[`dogfood-output/`](../dogfood-output/)、[`examples/`](../examples/)、[`perf/`](../perf/) | 项目级归档、报告与示例说明 9 篇 | 历史 | 2026-11-10 |
+| [`_archive/`](../_archive/)、[`reports/`](../reports/)、[`demo/`](../demo/)、[`desktop/`](../desktop/)、`dogfood-output/`、`examples/`、[`perf/`](../perf/) | 项目级归档、报告与示例说明 9 篇（`dogfood-output/`、`examples/` 为本地目录，未随仓库分发） | 历史 | 2026-11-10 |
 
 ## 八、索引维护规则
 

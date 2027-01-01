@@ -23,7 +23,8 @@ test.describe('Unified dialogs', () => {
         SeedVR2: { confirmAsync: (t: string, m: string) => Promise<boolean> };
       };
       const pending = w.SeedVR2.confirmAsync('Dialog title', 'Dialog body');
-      const overlay = document.querySelector('.sv-modal-overlay.show') as HTMLElement | null;
+      const overlays = document.querySelectorAll('.sv-modal-overlay.show');
+      const overlay = overlays[overlays.length - 1] as HTMLElement | null;
       if (!overlay) return 'no-overlay';
       const okBtn = overlay.querySelector('[data-dialog-ok]') as HTMLElement | null;
       if (!okBtn) return 'no-confirm-button';
@@ -48,7 +49,8 @@ test.describe('Unified dialogs', () => {
         SeedVR2: { confirmAsync: (t: string, m: string) => Promise<boolean> };
       };
       const pending = w.SeedVR2.confirmAsync('Dialog title', 'Dialog body');
-      const overlay = document.querySelector('.sv-modal-overlay.show') as HTMLElement;
+      const overlays = document.querySelectorAll('.sv-modal-overlay.show');
+      const overlay = overlays[overlays.length - 1] as HTMLElement;
       const modal = overlay.querySelector('.sv-modal');
       const hasStyleAttr = overlay.innerHTML.includes('style="');
       (overlay.querySelector('[data-dialog-cancel]') as HTMLElement).click();
