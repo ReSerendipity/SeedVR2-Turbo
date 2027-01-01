@@ -287,6 +287,62 @@ async def get_result(task_id: str, history_db: HistoryDB = Depends(get_history_d
     )
 
 
+@router.get("/{task_id}/input")
+async def download_input(
+    task_id: str,
+    history_db: HistoryDB = Depends(get_history_db),
+    config: dict = Depends(get_config),
+):
+    """获取修复任务的「修复前」原始素材（B19 / P0-1 长期方案）。
+
+    优先返回与原始上传清理解耦的低码率/缩略代理（data/proxies/），
+    代理缺失时回退原始上传文件；两者均经 PathGuard 白名单校验。
+    供视频/图片前后对比查看器作为 before 源使用，与 ``/download``（after 源）区分。
+
+    API 端点：GET /api/restore/{task_id}/input
+
+    错误响应：
+    - 404: 任务不存在，或代理与原始文件均已被清理
+    - 403: 路径不在允许范围内
+    """
+    task = await common.get_task_state(task_id, history_db)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    allowed_dirs = config.get("runtime", {}).get("security", {}).get("allowed_base_dirs", ["outputs/", "data/uploads/"])
+    # data/proxies/ 是修复前低码率代理的专属目录，与原始上传清理解耦
+    proxy_dirs = ["data/proxies/"]
+    path_guard = build_default_path_guard(os.getcwd(), list(allowed_dirs) + proxy_dirs)
+
+    from app.integrated_app.services.input_proxy import find_input_proxy
+
+    src = find_input_proxy(task_id)
+    if not src:
+        record = await history_db.get_record(task["record_id"])
+        src = record.input_file if record else None
+
+    if not src or not await asyncio.to_thread(os.path.isfile, src):
+        raise HTTPException(status_code=404, detail="修复前素材已清理")
+
+    if not path_guard.is_safe_path(src):
+        logger.warning("修复前素材路径不在允许范围: %s", src)
+        raise HTTPException(status_code=403, detail="不允许访问该路径")
+
+    ext = os.path.splitext(src)[1].lower()
+    if task.get("task_type") == "video" or ext in common.ALLOWED_VIDEO_EXTENSIONS:
+        media_type = "video/mp4"
+    else:
+        media_type = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".bmp": "image/bmp",
+            ".webp": "image/webp",
+        }.get(ext, "image/jpeg")
+
+    return FileResponse(path=src, media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
+
+
 @router.get("/{task_id}/download")
 async def download_result(
     task_id: str,

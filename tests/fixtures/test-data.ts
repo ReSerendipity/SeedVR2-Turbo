@@ -778,14 +778,17 @@ export interface ScanFolderResponse {
  *
  * 两个首启浮层都是 `.sv-modal-overlay`，localStorage 为空即打开并拦截指针事件：
  * - `sv_onboarding_seen_v2`：首次引导（有遮罩关闭路径）
- * - `sv_agreement_seen_v1`：P1-1 首启协议确认（restore.html）——**没有**遮罩关闭路径，
- *   必须勾选后点「同意并开始使用」，所以会一直挡住点击（main 的 E2E 自 #89 起连红的根因）。
+ * - `sv_license_accepted`：许可/协议确认（restore.html 阻塞式浮层与 base.html 横幅共用
+ *   app.js 的 `fetchLicenseState`）——**没有**遮罩关闭路径，必须勾选后点「同意并开始使用」，
+ *   所以会一直挡住点击（main 的 E2E 自 #89 起连红的根因）。
  *
- * 值必须与模板常量严格相等（`AGREEMENT_VERSION = '2026-09-15'`）。协议升版而未同步
- * 这里时，遮罩会重新出现并把点击用例顶成报错——是有声失败，不会静默放行。
+ * 值必须与 `GET /api/license/status` 的 `product.license_version` / `product.eula_version`
+ * 拼成的 `<license_version>/<eula_version>` 严格相等（门禁以服务端版本为准，localStorage
+ * 只做已接受版本缓存；当前取自 `LICENSES/license-version.json`）。许可升版而未同步这里时，
+ * 浮层会重新出现并把点击用例顶成报错——是有声失败，不会静默放行。
  * 协议自身的行为由 specs/first-run-agreement.spec.ts 守住（该文件自行清空 storageState）。
  */
 export const FIRST_RUN_LOCAL_STORAGE: Array<{ name: string; value: string }> = [
   { name: 'sv_onboarding_seen_v2', value: '1' },
-  { name: 'sv_agreement_seen_v1', value: '2026-09-15' },
+  { name: 'sv_license_accepted', value: '1.0.0/1.0.0' },
 ];

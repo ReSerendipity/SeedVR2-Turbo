@@ -665,7 +665,7 @@ class RuntimeSecurityConfig(BaseModel):
     )
 
     mcp_enabled_tools: list[str] = Field(
-        default_factory=lambda: ["list_tools", "restore", "status", "history"],
+        default_factory=lambda: ["list_tools", "restore", "status", "history", "audit"],
         description="MCP 工具白名单：tools/list 与 tools/call 双侧按此过滤（缺省=全部可用，空列表=全部禁用）",
     )
     mcp_max_calls_per_minute: int = Field(
@@ -673,6 +673,10 @@ class RuntimeSecurityConfig(BaseModel):
         ge=0,
         le=10000,
         description="MCP 工具调用频率预算（次/分钟，滑动 60s 窗口）；0 表示不限频",
+    )
+    mcp_audit_log: str = Field(
+        "data/mcp_audit.jsonl",
+        description="MCP 工具调用审计日志（JSONL，相对项目根目录；含工具/风险级别/job_id/结果）",
     )
 
 

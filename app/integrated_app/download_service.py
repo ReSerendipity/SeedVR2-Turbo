@@ -24,6 +24,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,7 @@ CATALOG_FILENAME = "downloads_catalog.json"
 RUNTIME_META_NAME = "RUNTIME.json"
 
 DEFAULT_RELEASE_BASE = "https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download"
+STALE_PART_TTL_SECONDS = 7 * 24 * 60 * 60
 
 ProgressCb = Callable[[str, float, str], None]  # (stage, ratio 0..1, message)
 
@@ -244,12 +246,36 @@ def build_runtime_status() -> dict:
 
 
 # ------------------------------------------------------------ HTTP 下载 ----
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
 def _sha256(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _cleanup_stale_parts(directory: str, max_age_seconds: float = STALE_PART_TTL_SECONDS) -> int:
+    """删除目录中超过 TTL 的 ``*.part``，保留新鲜断点和所有正式文件。"""
+    if max_age_seconds <= 0:
+        return 0
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    try:
+        entries = os.scandir(directory)
+    except OSError:
+        return removed
+    with entries:
+        for entry in entries:
+            try:
+                if entry.name.endswith(".part") and entry.is_file() and entry.stat().st_mtime < cutoff:
+                    os.unlink(entry.path)
+                    removed += 1
+            except OSError:
+                continue
+    return removed
 
 
 def _download_file(
@@ -259,6 +285,7 @@ def _download_file(
     stage: str = "download",
     should_cancel: Callable[[], bool] | None = None,
 ) -> None:
+    _cleanup_stale_parts(os.path.dirname(target) or ".")
     part = target + ".part"
     resume = os.path.getsize(part) if os.path.exists(part) else 0
     headers = {"User-Agent": "SeedVR2Turbo-Desktop"}
@@ -410,6 +437,30 @@ def _install_runtime_online(
     return meta
 
 
+def _safe_extract_zip(archive: str, dest_dir: str) -> None:
+    """把 zip 逐成员解压到 dest_dir，任一成员目标越出 dest_dir 即拒绝（防 zip-slip，P2-17）。
+
+    Args:
+        archive: zip 文件路径。
+        dest_dir: 解压目标目录（已存在）。
+
+    Raises:
+        RuntimeError: 压缩包包含越界成员路径（绝对路径 / .. 穿越 / 盘符跳转）。
+    """
+    root = os.path.realpath(dest_dir)
+    with zipfile.ZipFile(archive) as zf:
+        for member in zf.infolist():
+            target = os.path.realpath(os.path.join(root, member.filename))
+            if target != root and not target.startswith(root + os.sep):
+                raise RuntimeError(f"压缩包包含越界路径，拒绝解压: {member.filename}")
+            if member.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(member) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+
+
 def install_runtime(on_progress: ProgressCb | None = None, should_cancel: Callable[[], bool] | None = None) -> dict:
     """下载环境包并把 torch 离线装进当前解释器（bootstrap/ 自身）。"""
     catalog = runtime_catalog()
@@ -438,7 +489,11 @@ def install_runtime(on_progress: ProgressCb | None = None, should_cancel: Callab
         url = f"{base.rstrip('/')}/{name}"
         dest = os.path.join(work, name)
         expected = str(vol.get("sha256") or "").lower()
-        if os.path.exists(dest) and expected and _sha256(dest) == expected:
+        # P2-17：分卷必须带合法 sha256——历史实现在缺哈希时跳过校验直接落盘并解压，
+        # 等于对未校验的压缩包执行解压（供应链投毒面）
+        if not _SHA256_RE.fullmatch(expected):
+            raise RuntimeError(f"环境包清单缺少合法 sha256，拒绝未校验下载: {name}")
+        if os.path.exists(dest) and _sha256(dest) == expected:
             parts.append(dest)
             report("download", (index + 1) / total_vols, f"{name} 已存在，跳过")
             continue
@@ -453,10 +508,9 @@ def install_runtime(on_progress: ProgressCb | None = None, should_cancel: Callab
             ),
             should_cancel=should_cancel,
         )
-        if expected:
-            actual = _sha256(dest)
-            if actual != expected:
-                raise RuntimeError(f"{name} 校验失败（期望 {expected[:12]}…，实际 {actual[:12]}…）")
+        actual = _sha256(dest)
+        if actual != expected:
+            raise RuntimeError(f"{name} 校验失败（期望 {expected[:12]}…，实际 {actual[:12]}…）")
         parts.append(dest)
 
     report("verify", 0.0, "合并分卷")
@@ -474,8 +528,8 @@ def install_runtime(on_progress: ProgressCb | None = None, should_cancel: Callab
     if os.path.isdir(wheels):
         shutil.rmtree(wheels, ignore_errors=True)
     os.makedirs(wheels, exist_ok=True)
-    with zipfile.ZipFile(archive) as zf:
-        zf.extractall(wheels)
+    # P2-17：逐成员校验解压目标落在 wheels/ 内（防 zip-slip），替代 extractall 盲解
+    _safe_extract_zip(archive, wheels)
 
     # 装进 bootstrap/ 自身，不另起一份解释器：目录名不变，壳靠
     # bootstrap/Lib/site-packages/torch 判定它已是完整运行时。
@@ -560,6 +614,7 @@ def install_model(
 
     if should_cancel and should_cancel():
         raise InterruptedError("已取消")
+    _cleanup_stale_parts(model_root(config))
     report("download", 0.0, f"下载 {model_size}/{precision}")
     module.download_model(
         model_size=model_size,

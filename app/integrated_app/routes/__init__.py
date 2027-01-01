@@ -301,7 +301,7 @@ def register_page_routes(app: FastAPI):
 
     from fastapi.responses import Response as EmptyResponse
 
-    @app.api_route("/@vite/client", methods=["GET", "HEAD", "POST"])
+    @app.api_route("/@vite/client", methods=["GET", "HEAD", "POST"], include_in_schema=False)
     async def vite_client():
         """Vite HMR 客户端占位路由（生产环境屏蔽）。
 
@@ -310,7 +310,7 @@ def register_page_routes(app: FastAPI):
         """
         return EmptyResponse(status_code=204)
 
-    @app.api_route("/@vite/{path:path}", methods=["GET", "HEAD", "POST"])
+    @app.api_route("/@vite/{path:path}", methods=["GET", "HEAD", "POST"], include_in_schema=False)
     async def vite_all(path: str):
         """Vite 开发服务器资源占位路由（生产环境屏蔽）。
 
@@ -322,7 +322,7 @@ def register_page_routes(app: FastAPI):
         """
         return EmptyResponse(status_code=204)
 
-    @app.api_route("/__vite_ping", methods=["GET", "HEAD"])
+    @app.api_route("/__vite_ping", methods=["GET", "HEAD"], include_in_schema=False)
     async def vite_ping():
         """Vite 健康检查占位路由（生产环境屏蔽）。
 
@@ -331,7 +331,7 @@ def register_page_routes(app: FastAPI):
         """
         return EmptyResponse(status_code=204)
 
-    @app.api_route("/@react-refresh", methods=["GET", "HEAD"])
+    @app.api_route("/@react-refresh", methods=["GET", "HEAD"], include_in_schema=False)
     async def react_refresh():
         """React Refresh 占位路由（生产环境屏蔽）。
 
@@ -340,7 +340,7 @@ def register_page_routes(app: FastAPI):
         """
         return EmptyResponse(status_code=204)
 
-    @app.api_route("/.well-known/appspecific/com.chrome.devtools.json", methods=["GET"])
+    @app.api_route("/.well-known/appspecific/com.chrome.devtools.json", methods=["GET"], include_in_schema=False)
     async def chrome_devtools():
         """Chrome DevTools 配置文件占位路由。
 

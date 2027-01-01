@@ -14,7 +14,7 @@
  *   await waitForApiResponse(page, '/api/system/model/status');
  *   await waitForToast(page, 'Model loaded successfully');
  */
-import { Page, Response, Locator } from '@playwright/test';
+import { Page, Response, Locator, expect } from '@playwright/test';
 
 // ============================================================
 // API response waits
@@ -335,6 +335,35 @@ export async function closeSseBeforeNavigation(page: Page): Promise<void> {
   } catch (e) {
     /* 文档正在拆载：没有连接可关 */
   }
+}
+
+/**
+ * ≤1100px 时参数侧栏是默认收起的覆盖式抽屉，侧栏内控件对 Playwright 不可见/不可点。
+ * 需要操作侧栏的用例（分辨率、模型、高级参数等）在操作前调用本函数：
+ * FAB（#btnRestoreSidebar）可见即点开抽屉并等状态类消失。
+ *
+ * 桌面宽度下 FAB 不存在，本函数是 no-op——同一份用例可跑全部 viewport project。
+ *
+ * @param page - Playwright page 实例
+ */
+export async function openParamsDrawerIfCollapsed(page: Page): Promise<void> {
+  const fab = page.locator('#btnRestoreSidebar');
+  const isCollapsed = await fab.isVisible().catch(() => false);
+  if (!isCollapsed) return;
+  await fab.click();
+  await page.locator('#sv2Body').waitFor({ state: 'visible' });
+  await expect(page.locator('#sv2Body')).not.toHaveClass(/sv2-sb-collapsed/);
+}
+
+/**
+ * 修复页的主提交按钮：桌面在参数侧栏（`#btnStartRestore`），
+ * ≤1100px 侧栏收起时在画布底部操作条（`#btnStartRestoreCta`，B15）。
+ * 取「当前可见的那个」，让同一份用例覆盖桌面 / 平板 / 手机三种宽度。
+ *
+ * @param page - Playwright page 实例
+ */
+export function startRestoreButton(page: Page): Locator {
+  return page.locator('#btnStartRestore:visible, #btnStartRestoreCta:visible').first();
 }
 
 /**

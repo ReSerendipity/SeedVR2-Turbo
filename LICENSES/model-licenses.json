@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "matrix_version": "2026-12-05.1",
+  "product": {
+    "id": "seedvr2-turbo",
+    "name": "SeedVR2-Turbo",
+    "license_version": "1.0.0",
+    "eula_version": "1.0.0",
+    "components": [
+      {
+        "name": "项目代码",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "仓库 LICENSE",
+        "status": "verified"
+      },
+      {
+        "name": "model_lib（NaDiT / Video VAE）",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "model_lib/SOURCE.md 与上游版权头",
+        "status": "verified"
+      },
+      {
+        "name": "SeedVR2 3B/7B 权重",
+        "license": "Apache-2.0",
+        "commercial": true,
+        "source": "ByteDance-Seed/SeedVR2-3B、SeedVR2-7B 与 docs/LICENSE_COMPLIANCE.md",
+        "status": "verified"
+      }
+    ]
+  }
+}

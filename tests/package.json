@@ -9,14 +9,19 @@
     "test:ui": "npx playwright test --ui",
     "test:debug": "npx playwright test --debug",
     "test:report": "npx playwright show-report",
-    "test:frontend": "node frontend/smoke.js",
+    "test:frontend": "node frontend/smoke.js && node frontend/desktop_bridge_test.js",
+    "lint:js": "eslint -c eslint.config.mjs",
+    "lint:css": "stylelint --config stylelint.config.mjs ../app/integrated_app/static/css/tokens.css ../app/integrated_app/static/css/base.css ../app/integrated_app/static/css/components.css ../app/integrated_app/static/css/pages.css",
     "screenshots": "node capture-screenshots.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
     "@types/node": "^26.6.6",
     "axe-core": "^4.14.0",
+    "eslint": "^9.39.5",
+    "globals": "^16.5.0",
     "jsdom": "^30.1.3",
+    "stylelint": "^16.26.1",
     "typescript": "^5.7.0"
   }
 }

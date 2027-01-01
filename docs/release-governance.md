@@ -16,7 +16,7 @@
 ## 1. 版本号规范
 
 - 遵循 SemVer `MAJOR.MINOR.PATCH`；预发布用 `-alpha.N` / `-beta.N` / `-rc.N`（公共条款，§10.2）。
-- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.3，截至 2026-11-29）。
+- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.4，截至 2026-12-17）。
 - 必须同步的其它版本位：
   - `app/integrated_app/version.py`：运行时直读 `pyproject.toml`，不另存版本串。
   - `CHANGELOG.md`：每个发版小节标题含版本号。
@@ -38,8 +38,8 @@
 2. 同步版本位（见 §1 清单）。
 3. 本地打 tag 并推送：`git tag v<X.Y.Z>` → `git push origin v<X.Y.Z>`。
 4. 远端凭 tag 触发以下发布 workflow：
-   - **`portable-release.yml`**：构建 Windows x64 离线分卷便携包 → 解包冒烟 → 产物保留为 workflow artifact；
-     发布到 Release 需 `workflow_dispatch` + `upload_to_release=true`（tag 推送默认只构建不发 Release，避免覆盖增量更新包）。
+   - **`desktop-installer.yml`**：构建单文件 NSIS 安装器 `SeedVR2-Setup-v<ver>.exe` 与 `.exe.sha256`，并上传到对应 tag 的 Release；安装完成后由安装器自动重启应用。
+   - **`portable-release.yml`**（可选）：构建 Windows x64 离线分卷便携包 → 解包冒烟 → 产物保留为 workflow artifact；发布到 Release 需 `workflow_dispatch` + `upload_to_release=true`。
    - **`docker-publish.yml`**：构建并推送 ghcr.io 容器镜像。
 5. 远端建 draft Release 并挂资产 → 人工审核后 `published`。
 6. 崩溃预算核验（X2，2026-10-15 新增）：发版前在常测机器跑 `python scripts/check_crash_budget.py`（默认 7 天窗口 ≤5 次，崩溃记录见 `logs/crashes/`）；超限先复盘再发版。
@@ -49,14 +49,15 @@
 
 | 产物 | 构建位置 | 标签 / 命名 | 完整性手段 |
 |---|---|---|---|
-| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
-| 容器镜像 `ghcr.io/ReSerendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
+| Windows x64 单文件安装器 | 远端（`desktop-installer.yml`） | `SeedVR2-Setup-v<ver>.exe` + `SeedVR2-Setup-v<ver>.exe.sha256`；不可变（已发布资产不覆盖） | 随附 `.sha256`；NSIS 静默覆盖安装，`/RELAUNCH` 自动重启 |
+| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8，可选） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
+| 容器镜像 `ghcr.io/reserendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
 
 - 容器镜像：推 `ghcr.io`，`packages: write`；镜像引用全小写；镜像内不含模型权重（`.dockerignore` 排除 `model/`），运行时挂载。
 - 镜像发布前须经 Trivy `CRITICAL,HIGH`（`ignore-unfixed`）**阻断**；豁免逐条登记在 `.trivyignore.yaml`（理由 + expiration）。
-  **本仓现状（2026-10-18）**：已转阻断——`docker-publish.yml` 的 `exit-code: 0 → 1`。2026-10-14 实测该镜像在门禁口径下零发现（无 CVE 行、无 Total 行），故当前无豁免条目；日后出现有修复版的 CRITICAL/HIGH 时门禁自动变红。
-- **不使用 GPG 分离签名**（2026-10-18 裁决，§10.1 / §10.3）。完整性由 `SHA256SUMS.txt`（防传输损坏）+ Ed25519 manifest 签名（防伪造）承担。
-- 发布后可复核记录落 `docs/execution/RELEASE_VERIFICATION.md`（§10.5；该目录当前不存在，首次发布复核时创建）。
+  **本仓现状（2027-01-01 复核）**：已转阻断——`docker-publish.yml` 的 `exit-code: 0 → 1`。当前登记 2 条存量豁免（`CVE-2026-115905` / `CVE-2026-115909`，均为 `tauri-plugin-updater` 传递依赖 `zip` 的存量不可修项，`expired_at: 2027-02-15`），明细与理由见仓根 `.trivyignore.yaml`；日后出现有修复版的 CRITICAL/HIGH 时门禁自动变红。
+- **不使用 GPG 分离签名**（2026-10-18 裁决，§10.1 / §10.3）。现状：单文件安装器随附 `SeedVR2-Setup-v<ver>.exe.sha256`（防传输损坏）；便携分卷包由 `SHA256SUMS.txt`（防传输损坏）+ Ed25519 manifest 签名（防伪造）承担。契约 §10.1 要求的 `SHA256SUMS.txt` 与本仓单文件安装器 `.exe.sha256` 的字面差异待治理侧裁决（已登记 `docs/execution/RELEASE_VERIFICATION.md`）。
+- 发布后可复核记录落 `docs/execution/RELEASE_VERIFICATION.md`（§10.5；已建，按版本追加复核记录）。
 
 ## 5. 回滚
 

@@ -40,7 +40,7 @@ export class SettingsPage extends BasePage {
     this.locale = page.locator('#settingsLocale');
     this.theme = page.locator('#settingsTheme');
     this.pathsText = page.locator('.sv-settings-paths');
-    this.pathsNote = page.locator('.sv-settings-panel p.sv-text-muted');
+    this.pathsNote = page.locator('.sv-settings-paths-note');
 
     // 关于项目 hero
     this.aboutHero = page.locator('.sv-about-hero');

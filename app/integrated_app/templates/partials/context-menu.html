@@ -1,0 +1,17 @@
+{# partials/context-menu.html — 历史记录右键菜单（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+    <!-- ===== 历史记录右键菜单 ===== -->
+    <div class="sv-context-menu" id="svContextMenu" role="menu" aria-hidden="true">
+        <button class="sv-context-menu-item" id="ctxOpenOutputDir" role="menuitem">
+            <i class="bi bi-folder2-open"></i>
+            <span>{{ t('history.open_output_dir') }}</span>
+        </button>
+        <button class="sv-context-menu-item" id="ctxRefreshRow" role="menuitem">
+            <i class="bi bi-arrow-clockwise"></i>
+            <span>{{ t('common.refresh') }}</span>
+        </button>
+        <div class="sv-context-menu-divider"></div>
+        <button class="sv-context-menu-item sv-context-menu-item-danger" id="ctxDeleteRecord" role="menuitem">
+            <i class="bi bi-trash"></i>
+            <span>{{ t('common.delete') }}</span>
+        </button>
+    </div>

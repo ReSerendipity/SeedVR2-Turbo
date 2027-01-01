@@ -81,6 +81,34 @@ _RATE_LIMITED_GET_PATH_PATTERNS = (
 _TRUST_PROXY_ENV = "SEEDVR2_TRUST_PROXY"
 
 
+def trust_proxy_enabled() -> bool:
+    """环境变量 SEEDVR2_TRUST_PROXY 是否开启（限流与 BasicAuth 共用的代理信任开关）。"""
+    return os.environ.get(_TRUST_PROXY_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def resolve_client_ip(request: Request, trust_proxy: bool) -> str:
+    """提取客户端 IP（限流 / BasicAuth 共用策略）。
+
+    默认以直连 IP 为准，不信任 X-Forwarded-For；仅当显式开启 trust_proxy 时取
+    XFF 最左侧地址（要求反向代理自行覆写 XFF，否则该头可被伪造绕过）。
+
+    Args:
+        request: Starlette 请求对象。
+        trust_proxy: 是否信任 X-Forwarded-For。
+
+    Returns:
+        客户端 IP 字符串；无直连信息时返回 "unknown"。
+    """
+    direct_ip = request.client.host if request.client else "unknown"
+    if trust_proxy:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            first = forwarded.split(",")[0].strip()
+            if first:
+                return first
+    return direct_ip
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """基于内存滑动窗口的每 IP 请求速率限制中间件。
 
@@ -118,8 +146,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._limit = int(rate_limit_per_minute)
         self._get_limit = int(get_rate_limit_per_minute)
         self._window_seconds = float(window_seconds)
-        env_trust = os.environ.get(_TRUST_PROXY_ENV, "").strip().lower() in ("1", "true", "yes")
-        self._trust_proxy = trust_proxy or env_trust
+        self._trust_proxy = trust_proxy or trust_proxy_enabled()
         # IP -> 窗口内请求时间戳队列（单调时钟）；POST 与 GET 独立计数池
         self._hits: dict[str, deque[float]] = {}
         self._hits_get: dict[str, deque[float]] = {}
@@ -147,14 +174,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         Returns:
             str: 客户端 IP 字符串；无直连信息时返回 "unknown"。
         """
-        direct_ip = request.client.host if request.client else "unknown"
-        if self._trust_proxy:
-            forwarded = request.headers.get("x-forwarded-for", "")
-            if forwarded:
-                first = forwarded.split(",")[0].strip()
-                if first:
-                    return first
-        return direct_ip
+        return resolve_client_ip(request, self._trust_proxy)
 
     def _sweep(self, now: float) -> None:
         """内存护栏：IP 条目超过阈值时清理窗口外过期条目（POST/GET 两个池）。

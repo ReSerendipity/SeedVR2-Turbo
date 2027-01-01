@@ -79,11 +79,9 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: monthly }
+    # github-actions 仅支持 default-days（§12.5 条款 3）。
     cooldown:
       default-days: 7
-      semver-major-days: 30
-      semver-minor-days: 7
-      semver-patch-days: 3
     open-pull-requests-limit: 5
     labels: [dependencies]
     groups:

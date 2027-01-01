@@ -1,0 +1,29 @@
+{# partials/restore-toolbar.html — 工作台一体化画布工具条（#canvasToolbar）（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+        <!-- 一体化画布工具条 -->
+        <div class="sv2-toolbar" id="canvasToolbar">
+            <span class="sv2-badge" id="canvasStateLabel">{{ t('restore.empty_state') }}</span>
+            <span class="sv2-filename sv-hidden" id="tbFileName"></span>
+            <span class="sv2-meta sv-hidden" id="resultMetaText"></span>
+            <span class="sv2-flex"></span>
+            <div class="sv2-tb-group">
+                <button type="button" class="sv2-tb-btn" id="btnCanvasClear" disabled><i class="bi bi-x-lg"></i> {{ t('common.clear') }}</button>
+                <button type="button" class="sv2-tb-btn" id="btnCanvasReplace" disabled><i class="bi bi-arrow-repeat"></i> {{ t('restore.replace') }}</button>
+            </div>
+            <span class="sv2-tb-sep"></span>
+            <div class="sv2-tb-group">
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnMagnifier" disabled title="{{ t('restore.magnifier_tip') }}" aria-label="{{ t('restore.magnifier_tip') }}"><i class="bi bi-search" aria-hidden="true"></i></button>
+                <button type="button" class="sv2-tb-btn sv2-toggle" id="btnCanvasCompare" disabled><i class="bi bi-columns-gap" aria-hidden="true"></i> {{ t('restore.compare_mode') }}</button>
+                <button type="button" class="sv2-tb-btn sv2-ico active" id="btnCompareHorizontal" disabled title="{{ t('restore.compare_horizontal') }}" aria-label="{{ t('restore.compare_horizontal') }}"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnCompareVertical" disabled title="{{ t('restore.compare_vertical') }}" aria-label="{{ t('restore.compare_vertical') }}"><i class="bi bi-arrow-down-up" aria-hidden="true"></i></button>
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnCompareZoomIn" disabled title="{{ t('restore.zoom_in') }}" aria-label="{{ t('restore.zoom_in') }}"><i class="bi bi-zoom-in" aria-hidden="true"></i></button>
+                <span class="sv2-zoomlabel" id="compareZoomLabel" title="{{ t('restore.zoom_reset') }}" aria-label="{{ t('restore.zoom_reset') }}">—</span>
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnCompareZoomOut" disabled title="{{ t('restore.zoom_out') }}" aria-label="{{ t('restore.zoom_out') }}"><i class="bi bi-zoom-out" aria-hidden="true"></i></button>
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnCompareFit" disabled title="{{ t('restore.fit_window') }}" aria-label="{{ t('restore.fit_window') }}"><i class="bi bi-arrows-angle-expand" aria-hidden="true"></i></button>
+                <button type="button" class="sv2-tb-btn sv2-ico" id="btnCompareReset" disabled title="{{ t('common.reset') }}" aria-label="{{ t('common.reset') }}"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button>
+            </div>
+            <span class="sv2-tb-sep"></span>
+            <div class="sv2-tb-group">
+                <a class="sv2-tb-btn sv2-dl" id="btnDownload" href="#" download disabled><i class="bi bi-download"></i> {{ t('common.download') }}</a>
+                <button type="button" class="sv2-tb-btn sv2-primary" id="btnRestoreAgain" disabled><i class="bi bi-arrow-counterclockwise"></i> {{ t('video.restore_again') }}</button>
+            </div>
+        </div>

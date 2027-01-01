@@ -41,52 +41,46 @@ __all__ = [
     "get_ram_usage",
 ]
 
-# Competitive analysis modules (lazy import to avoid dependency issues)
+# Competitive analysis modules (lazy import to avoid dependency issues).
+# SVR-07: stable/experimental split. Experimental modules are locked unless
+# SEEDVR2_EXPERIMENTAL_OPTIMIZATION=1 is explicitly set.
+from .registry import (  # noqa: E402  (registry has no heavy imports)
+    ALL_MODULES,
+    ENV_FLAG,
+    is_enabled,
+    module_path,
+)
+from .registry import (
+    require_enabled as require_enabled,  # noqa: F401  re-export
+)
+from .registry import (
+    snapshot as optimizations_snapshot,  # noqa: F401  re-export
+)
+from .registry import (
+    tier_of as tier_of,  # noqa: F401  re-export
+)
+
+__all__.extend(ALL_MODULES.keys())
 __all__.extend(
     [
-        "vram_monitor",
-        "vae_tiled_enhance",
-        "temporal_processing",
-        "engine_scheduler",
-        "diffusion_sampling",
-        "post_processing",
-        "dit_optimization",
-        "video_processing_enhance",
-        "gpu_compatibility",
-        "webui_enhancement",
-        "vram_toolchain",
-        "framework_engineering",
-        "specialized_engines",
-        "license_compliance",
-        "roadmap",
+        "ENV_FLAG",
+        "is_enabled",
+        "optimizations_snapshot",
+        "require_enabled",
+        "tier_of",
     ]
 )
 
 
 def __getattr__(name):
-    """Lazy import for competitive analysis modules"""
-    _lazy_modules = {
-        "vram_monitor": "app.integrated_app.optimization.gpu.vram_monitor",
-        "vae_tiled_enhance": "app.integrated_app.optimization.inference.vae_tiled_enhance",
-        "temporal_processing": "app.integrated_app.optimization.inference.temporal_processing",
-        "engine_scheduler": "app.integrated_app.optimization.engine.engine_scheduler",
-        "diffusion_sampling": "app.integrated_app.optimization.inference.diffusion_sampling",
-        "post_processing": "app.integrated_app.optimization.inference.post_processing",
-        "dit_optimization": "app.integrated_app.optimization.inference.dit_optimization",
-        "video_processing_enhance": "app.integrated_app.optimization.video.video_processing_enhance",
-        "gpu_compatibility": "app.integrated_app.optimization.gpu.gpu_compatibility",
-        "webui_enhancement": "app.integrated_app.optimization.webui_enhancement",
-        "vram_toolchain": "app.integrated_app.optimization.gpu.vram_toolchain",
-        "framework_engineering": "app.integrated_app.optimization.engine.framework_engineering",
-        "specialized_engines": "app.integrated_app.optimization.engine.specialized_engines",
-        "license_compliance": "app.integrated_app.optimization.license_compliance",
-        "roadmap": "app.integrated_app.optimization.roadmap",
-    }
-
-    if name in _lazy_modules:
+    """Lazy import with SVR-07 stable/experimental gate."""
+    path = module_path(name)
+    if path is not None:
+        if not is_enabled(name):
+            raise AttributeError(f"实验优化模块 {name!r} 默认关闭；设置 {ENV_FLAG}=1 后重启服务再导入。")
         import importlib
 
-        module = importlib.import_module(_lazy_modules[name])
+        module = importlib.import_module(path)
         globals()[name] = module
         return module
 

@@ -1,0 +1,19 @@
+{# partials/modal-confirm.html — 通用确认模态框（E4 自模板抽出的公共片段，由父模板 include，随父模板上下文渲染） #}
+    <!-- ===== 确认模态框 ===== -->
+    <div class="sv-modal-overlay" id="confirmModal">
+        <div class="sv-modal">
+            <div class="sv-modal-header">
+                <h3 id="confirmTitle">{{ t('common.confirm') }}</h3>
+                <button class="sv-btn sv-btn-icon sv-btn-outline" aria-label="{{ t('common.close') }}" data-modal-close="confirmModal">
+                    <i class="bi bi-x"></i>
+                </button>
+            </div>
+            <div class="sv-modal-body">
+                <p id="confirmMessage"></p>
+            </div>
+            <div class="sv-modal-footer">
+                <button class="sv-btn sv-btn-secondary" data-modal-close="confirmModal">{{ t('common.cancel') }}</button>
+                <button class="sv-btn sv-btn-danger" id="confirmAction">{{ t('common.confirm') }}</button>
+            </div>
+        </div>
+    </div>

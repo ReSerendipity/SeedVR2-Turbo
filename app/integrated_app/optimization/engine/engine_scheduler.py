@@ -184,6 +184,46 @@ class Upscaler(ABC):
 
         try:
             result = self.do_upscale(input_path, output_path, **kwargs)
+            if result.success:
+                if getattr(result, "output_tensor", None) is not None:
+                    return result
+
+                result_output_path = result.output_path
+                invalid_reason = None
+                if not isinstance(result_output_path, str) or not result_output_path.strip():
+                    invalid_reason = "output_path 必须是非空字符串"
+                else:
+                    try:
+                        valid_output_file = (
+                            os.path.isfile(result_output_path) and os.path.getsize(result_output_path) > 0
+                        )
+                    except OSError:
+                        valid_output_file = False
+
+                    if not valid_output_file:
+                        invalid_reason = "output_path 必须指向大小大于 0 的现有文件"
+                    else:
+                        try:
+                            output_is_input = os.path.samefile(input_path, result_output_path)
+                        except OSError:
+                            output_is_input = os.path.normcase(os.path.realpath(input_path)) == os.path.normcase(
+                                os.path.realpath(result_output_path)
+                            )
+                        if output_is_input:
+                            invalid_reason = "output_path 与 input_path 指向同一文件"
+
+                if invalid_reason is not None:
+                    metadata = dict(result.metadata or {})
+                    metadata.update({"engine": self.engine_name, "output_path": result.output_path})
+                    error = f"引擎 {self.engine_name} 未生成有效产物: {invalid_reason}"
+                    logger.error(error)
+                    return UpscaleResult(
+                        success=False,
+                        error=error,
+                        processing_time=result.processing_time,
+                        metadata=metadata,
+                    )
+
             return result
         except Exception as e:
             logger.error(f"引擎 {self.engine_name} 放大失败: {e}")
@@ -377,25 +417,28 @@ class EngineScheduler:
         logger.info(f"引擎兼容性检测: {results}")
         return results
 
-    def submit(
+    def _build_task(
         self,
-        engine_name: str | None = None,
-        input_path: str = "",
-        output_path: str = "",
-        capability: EngineCapability | None = None,
-        **kwargs,
-    ) -> str:
-        """提交推理任务
+        engine_name: str | None,
+        input_path: str,
+        output_path: str,
+        capability: EngineCapability | None,
+        kwargs: dict,
+    ) -> ScheduledTask:
+        """构造任务对象（含引擎自动选择），不执行、不登记（P3-e 抽出的公共部分）。
 
         Args:
-            engine_name: 指定引擎名称，None 时根据 capability 自动选择
-            input_path: 输入文件路径
-            output_path: 输出文件路径
-            capability: 任务能力类型 (用于自动选择引擎)
-            **kwargs: 引擎特定参数
+            engine_name: 指定引擎名称，None 时按 capability / 可用引擎自动选择。
+            input_path: 输入文件路径。
+            output_path: 输出文件路径。
+            capability: 任务能力类型。
+            kwargs: 引擎特定参数。
 
         Returns:
-            task_id
+            ScheduledTask: 状态为 pending 的任务对象。
+
+        Raises:
+            RuntimeError: 没有可用的引擎。
         """
         import uuid
 
@@ -417,7 +460,7 @@ class EngineScheduler:
                 else:
                     raise RuntimeError("没有可用的引擎")
 
-        task = ScheduledTask(
+        return ScheduledTask(
             task_id=task_id,
             engine_name=engine_name,
             input_path=input_path,
@@ -425,13 +468,93 @@ class EngineScheduler:
             kwargs=kwargs,
         )
 
+    def prepare(
+        self,
+        engine_name: str | None = None,
+        input_path: str = "",
+        output_path: str = "",
+        capability: EngineCapability | None = None,
+        **kwargs,
+    ) -> str:
+        """注册任务并返回 task_id，但不提交到自身线程池（P3-e：交给统一 TaskQueue 串行执行）。
+
+        submit() 会立刻把任务丢进自身 ThreadPoolExecutor——它与主任务队列的单 worker
+        相互独立，同一张 GPU 上可能同时加载两份模型（OOM）。HTTP 入口应改用
+        ``prepare()`` + 由 TaskQueue 协程调用 ``execute(task_id)``，让所有推理共享同一
+        串行队列；``submit()`` 保留给独立脚本/测试等无 TaskQueue 的场景。
+
+        Args:
+            engine_name: 指定引擎名称，None 时自动选择。
+            input_path: 输入文件路径。
+            output_path: 输出文件路径。
+            capability: 任务能力类型 (用于自动选择引擎)。
+            **kwargs: 引擎特定参数。
+
+        Returns:
+            str: task_id。
+        """
+        task = self._build_task(engine_name, input_path, output_path, capability, kwargs)
         with self._lock:
-            self._tasks[task_id] = task
+            self._tasks[task.task_id] = task
+        return task.task_id
+
+    def execute(self, task_id: str) -> None:
+        """同步执行已注册的任务（由 TaskQueue 单 worker 经 asyncio.to_thread 调用）。
+
+        Args:
+            task_id: prepare() 返回的任务 ID。
+
+        Raises:
+            KeyError: 任务不存在。
+        """
+        with self._lock:
+            task = self._tasks.get(task_id)
+        if task is None:
+            raise KeyError(f"未知的调度任务: {task_id}")
+        self._execute_task(task)
+
+    def mark_error(self, task_id: str, error: str) -> None:
+        """把未执行的任务标记为失败（如入队失败/队列已满，P3-e）。
+
+        Args:
+            task_id: 任务 ID。
+            error: 失败原因。
+        """
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if task is not None and task.status == "pending":
+                task.status = "error"
+                task.error = error
+
+    def submit(
+        self,
+        engine_name: str | None = None,
+        input_path: str = "",
+        output_path: str = "",
+        capability: EngineCapability | None = None,
+        **kwargs,
+    ) -> str:
+        """提交推理任务（立即丢进调度器自有线程池；HTTP 入口请改用 prepare + TaskQueue）
+
+        Args:
+            engine_name: 指定引擎名称，None 时根据 capability 自动选择
+            input_path: 输入文件路径
+            output_path: 输出文件路径
+            capability: 任务能力类型 (用于自动选择引擎)
+            **kwargs: 引擎特定参数
+
+        Returns:
+            task_id
+        """
+        task = self._build_task(engine_name, input_path, output_path, capability, kwargs)
+
+        with self._lock:
+            self._tasks[task.task_id] = task
 
         # 提交到线程池
         self._executor.submit(self._execute_task, task)
 
-        return task_id
+        return task.task_id
 
     def _execute_task(self, task: ScheduledTask) -> None:
         """执行任务 (在工作线程中)"""
