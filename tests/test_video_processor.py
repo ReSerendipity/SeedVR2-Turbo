@@ -119,6 +119,25 @@ def test_get_video_info_parse_error(wrapper, tmp_path):
         assert wrapper.get_video_info(str(video)) is None
 
 
+def test_get_video_info_rejects_path_outside_allowed_roots(wrapper, tmp_path):
+    """根目录白名单：规范化后不在 allowed_roots 内的文件不得进入 ffprobe（path/command-line injection 防线）。"""
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"fake")
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    with patch("app.integrated_app.video_processor.subprocess.run") as run:
+        assert wrapper.get_video_info(str(video), allowed_roots=[allowed]) is None
+    run.assert_not_called()
+
+
+def test_get_video_info_accepts_path_inside_allowed_roots(wrapper, tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"fake")
+    with patch("app.integrated_app.video_processor.subprocess.run", return_value=_Result(0, _ffprobe_json())):
+        info = wrapper.get_video_info(str(video), allowed_roots=[tmp_path])
+    assert info is not None and info.width == 1920 and info.height == 1080
+
+
 # ---------- extract_frames ----------
 
 
