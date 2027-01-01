@@ -20,12 +20,14 @@ FAKE_PNG = b"This is definitely not a PNG file" + b"\x00" * 8
 
 
 @pytest.fixture
-def config_with_tiny_limit() -> dict:
+def config_with_tiny_limit(tmp_path) -> dict:
     return {
         "runtime": {
             "security": {
                 "max_upload_image_mb": 1,
                 "max_upload_video_mb": 2,
+                # 路径白名单：本 fixture 生成的文件都在 tmp_path 下（validate 内会做根目录白名单校验）
+                "allowed_base_dirs": [str(tmp_path)],
             }
         }
     }
@@ -87,5 +89,19 @@ class TestValidateLocalMediaFiles:
         p = tmp_path / "mid.png"
         payload = PNG_HEADER + b"\x00" * (30 * 1024 * 1024)  # 30MB < 默认 50MB
         p.write_bytes(payload)
-        validate_local_media_files([(str(p), "image")], {"runtime": {"security": {}}})
+        validate_local_media_files(
+            [(str(p), "image")],
+            {"runtime": {"security": {"allowed_base_dirs": [str(tmp_path)]}}},
+        )
         assert os.path.getsize(str(p)) > 0
+
+    def test_file_outside_whitelist_rejected(self, tmp_path):
+        """路径规范化 + 根目录白名单：白名单外的文件在读取前就以 403 拒绝。"""
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        p = outside / "ok.png"
+        p.write_bytes(PNG_HEADER)
+        cfg = {"runtime": {"security": {"allowed_base_dirs": [str(tmp_path / "allowed")]}}}
+        with pytest.raises(HTTPException) as exc_info:
+            validate_local_media_files([(str(p), "image")], cfg)
+        assert exc_info.value.status_code == 403
