@@ -195,7 +195,7 @@ console.log('[restore-dialogs]');
   const { html } = load('restore');
   // C4：内联脚本已外置到 static/js/pages/restore-page.js；模板必须引用该外置文件（defer），
   // 且原生 confirm/prompt 检查要同时覆盖模板 HTML 与外置脚本，防止外置后护栏形同虚设。
-  const scriptTags = (html.match(/<script\b[^>]*>/g) || []).filter((s) => s.includes('/static/js/pages/restore-page.js'));
+  const scriptTags = (html.match(/<script\b[^>]*>/gi) || []).filter((s) => s.includes('/static/js/pages/restore-page.js'));
   assert(scriptTags.length === 1 && /\bdefer\b/.test(scriptTags[0]), 'restore 页以 defer 引用外置脚本 restore-page.js');
   const extJsPath = path.join(__dirname, '../../app/integrated_app/static/js/pages/restore-page.js');
   assert(fs.existsSync(extJsPath), '外置脚本 static/js/pages/restore-page.js 存在');
@@ -232,7 +232,7 @@ console.log('[pages-external-scripts]');
   for (const page of PAGES) {
     const { html } = load(page);
     const file = pageScripts[page];
-    const tags = (html.match(/<script\b[^>]*>/g) || []).filter((s) => s.includes('/static/js/pages/' + file));
+    const tags = (html.match(/<script\b[^>]*>/gi) || []).filter((s) => s.includes('/static/js/pages/' + file));
     assert(tags.length === 1 && /\bdefer\b/.test(tags[0]), `${page}: 以 defer 引用外置脚本 pages/${file}`);
     assert(fs.existsSync(path.join(pagesDir, file)), `pages/${file} 存在`);
   }
